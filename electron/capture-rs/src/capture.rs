@@ -33,7 +33,7 @@ use windows::{
                 Graphics::Capture::IGraphicsCaptureItemInterop,
             },
         },
-        UI::WindowsAndMessaging::IsWindow,
+        UI::WindowsAndMessaging::{IsIconic, IsWindow},
     },
     core::{Interface, factory},
 };
@@ -64,6 +64,13 @@ impl Target {
         match *self {
             Self::Window(id) => unsafe { IsWindow(Some(HWND(id as *mut _))).as_bool() },
             Self::Monitor(..) => true,
+        }
+    }
+
+    fn is_minimized(&self) -> bool {
+        match *self {
+            Self::Window(id) => unsafe { IsIconic(HWND(id as *mut _)).as_bool() },
+            Self::Monitor(..) => false,
         }
     }
 
@@ -157,6 +164,9 @@ pub fn run(
     let mut counts = Counts::default();
     let mut sample_time = Instant::now();
     let mut stdout = io::stdout().lock();
+    // A minimized window (a fullscreen game after alt-tab) produces no frames until restored.
+    writeln!(stdout, "{{\"type\":\"ready\",\"minimized\":{}}}", target.is_minimized())?;
+    stdout.flush()?;
     let result = (|| -> Result<()> {
         loop {
             if Instant::now() >= deadline {

@@ -1,7 +1,7 @@
 # AGENTS.md — Visor (gta-screen)
 
 Guia de continuidade para agentes (Codex, Claude Code). Leia isto inteiro antes de mexer no projeto.
-Ultima atualizacao: 2026-11-27, versao 1.21.0 (tela e camera como fontes independentes; camera e uma carta como a tela).
+Ultima atualizacao: 2026-12-06, versao 1.21.1 (captura Rust de janela minimizada, ex.: jogo em tela cheia).
 Ao terminar uma sessao de trabalho, atualize a secao "Estado atual".
 
 ## O que e
@@ -251,6 +251,19 @@ npx vercel deploy --prod --yes   # opcional: push em main ja publica
 - Envs: `.env.local` (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VERCEL_OIDC_TOKEN). Nao commitar.
 
 ## Estado atual
+
+1.21.1 — captura Rust com o jogo minimizado (2026-12-06):
+
+- Relato: uma amiga escolhia a janela do jogo, clicava Iniciar e via "Falha na captura Rust"; no Chromium funcionava.
+  Causa: `captureNative` exigia o primeiro quadro em 6,5 s. Jogo em tela cheia minimiza ao dar alt-tab para o Visor e o
+  WGC nao entrega quadros de janela minimizada, entao a partida falhava sempre.
+- O helper Rust escreve `{"type":"ready","minimized":bool}` (IsIconic) logo apos `StartCapture`; `capture:start` (main)
+  so resolve com esse `ready` e rejeita com o texto do stderr do helper se ele sair antes (antes o erro real se perdia).
+  O renderer espera o `ready` (limite de 10 s) e, para fontes `window:`, nao espera mais o primeiro quadro: a transmissao
+  comeca e a imagem chega quando o jogo volta. Tela inteira continua exigindo o primeiro quadro.
+- QA: helper direto num Bloco de Notas minimizado: `ready` com minimized true, 0 quadros por 3 s sem erro, 25 quadros
+  depois de restaurar. `npm test` passou. Nao verificado: jogo real em tela cheia exclusiva (o WGC pode nao capturar
+  tela cheia exclusiva sem otimizacao de tela cheia do Windows; nesse caso use sem borda ou Chromium).
 
 1.21.0 — tela e camera independentes (2026-11-28):
 

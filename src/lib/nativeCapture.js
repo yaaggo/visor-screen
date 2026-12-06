@@ -84,8 +84,16 @@ export async function captureNative(sourceId, preset) {
   }
 
   receivers.set(id, onFrame)
+  firstFrame.catch(() => {})
   try {
-    await Promise.all([window.visor.captureStart(id, sourceId, preset), firstFrame])
+    // The helper answers once WGC is running (or with its own error).
+    await Promise.race([
+      window.visor.captureStart(id, sourceId, preset),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('A captura nativa não respondeu')), 10000)),
+    ])
+    // A window may be minimized or paused (a fullscreen game after alt-tab): WGC
+    // only delivers frames once it is shown again, so start without waiting.
+    if (!sourceId.startsWith('window:')) await firstFrame
   } catch (error) {
     close()
     throw error

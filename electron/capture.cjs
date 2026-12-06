@@ -87,6 +87,7 @@ module.exports = function registerCapture(getWindow) {
   }
 
   function end(session, error) {
+    session.onReady?.(null, error || 'A captura terminou antes de começar')
     if (!alive(session)) return
     if (error) console.warn('[visor-capture]', error)
     try {
@@ -118,8 +119,17 @@ module.exports = function registerCapture(getWindow) {
     const dimensions = presetArgs(preset)
     const session = {
       id, contents: event.sender, frame: event.senderFrame, child: null, stopped: false,
-      pending: null, forwarding: false, bridgeDrops: 0,
+      pending: null, forwarding: false, bridgeDrops: 0, stderr: '', onReady: null,
     }
+    // Resolves when the helper has started WGC, or rejects with its own error.
+    const ready = new Promise((resolve, reject) => {
+      session.onReady = (data, error) => {
+        session.onReady = null
+        if (data) resolve({ minimized: Boolean(data.minimized) })
+        else reject(new Error(session.stderr.replace(/^\[visor-capture\]\s*/, '').trim() || error))
+      }
+    })
+    ready.catch(() => {})
     active = session
     try {
       const [target, info] = await Promise.all([targetFor(source), app.getGPUInfo('basic')])
@@ -131,13 +141,18 @@ module.exports = function registerCapture(getWindow) {
       })
       session.child = child
       child.stdin.on('error', () => {})
-      child.stderr.on('data', (chunk) => console.warn(chunk.toString().trimEnd()))
+      child.stderr.on('data', (chunk) => {
+        const text = chunk.toString()
+        session.stderr = (session.stderr + text).slice(-500)
+        console.warn(text.trimEnd())
+      })
       child.on('error', (error) => end(session, error.message))
       child.on('close', (code) => end(session, code ? `processo terminou com código ${code}` : null))
       createInterface({ input: child.stdout }).on('line', (line) => {
         if (!alive(session)) return
         try {
           const data = JSON.parse(line)
+          if (data.type === 'ready') session.onReady?.(data)
           if (data.type === 'frame') {
             // Keep the latest frame if the renderer falls behind a texture transfer.
             if (session.pending) {
@@ -155,6 +170,7 @@ module.exports = function registerCapture(getWindow) {
           end(session, error.message)
         }
       })
+      return await ready
     } catch (error) {
       stop(session)
       throw error
