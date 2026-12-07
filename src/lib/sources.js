@@ -44,7 +44,8 @@ function createStreamAudioBooster(rawStream, initialGain = 1) {
 export async function captureWeb(surface, preset, withAudio, audioGain = 1) {
   const rawStream = await navigator.mediaDevices.getDisplayMedia({
     video: { ...videoConstraints(preset), displaySurface: surface },
-    audio: withAudio ? { ...RAW_AUDIO, suppressLocalAudioPlayback: false } : false,
+    // restrictOwnAudio: o som do proprio Visor (vozes da call) fica fora do audio do sistema transmitido.
+    audio: withAudio ? { ...RAW_AUDIO, suppressLocalAudioPlayback: false, restrictOwnAudio: true } : false,
     systemAudio: withAudio ? 'include' : 'exclude',
     selfBrowserSurface: 'exclude',
     surfaceSwitching: 'include',

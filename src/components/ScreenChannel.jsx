@@ -17,6 +17,9 @@ import { useAsciiField } from '../lib/useAsciiField.js'
 import { play } from '../lib/sound.js'
 import { enterFullscreen, exitFullscreen, watchFullscreen } from '../lib/fullscreen.js'
 import TextChannel from './TextChannel.jsx'
+import VoiceBar from './Voice.jsx'
+
+const VOICE_OFF = { mic: false, muted: false, deaf: false, starting: false, error: null, deviceId: null, peers: [] }
 
 let selfPid = 0
 if (desktop) window.visor.selfPid().then((p) => (selfPid = p))
@@ -48,7 +51,7 @@ function useAudioApps(enabled) {
   return apps
 }
 
-export default function ScreenChannel({ channel, profile, chatChannel, visitors = [], photo, reportMember, visible = true, onConnection, onUnread, arrival, onArrived }) {
+export default function ScreenChannel({ channel, profile, chatChannel, visitors = [], photo, reportMember, visible = true, onConnection, onUnread, onVoice, arrival, onArrived }) {
   const roomRef = useRef(null)
   const captureRef = useRef(null)
   const starting = useRef(false)
@@ -94,6 +97,14 @@ export default function ScreenChannel({ channel, profile, chatChannel, visitors 
     return () => removeEventListener('focus', clear)
   }, [chat, visible])
   useEffect(() => { onUnread?.(unread) }, [unread, onUnread])
+  // Voz: controles no canto da barra do canal (portal), e o estado sobe para a carta da call na lateral (mudo de qualquer tela).
+  const voice = s.voice ?? VOICE_OFF
+  const [headSlot, setHeadSlot] = useState(null)
+  useEffect(() => { setHeadSlot(visible ? document.getElementById('call-head-slot') : null) }, [visible, channel.id])
+  useEffect(() => {
+    onVoice?.(voice.mic ? { muted: voice.muted, toggle: () => { const v = roomRef.current?.voice; if (!v?.mic) return; v.setMuted(!v.muted); play(v.muted ? 'micOff' : 'micOn') } } : null)
+  }, [voice.mic, voice.muted, onVoice])
+  useEffect(() => () => onVoice?.(null), [onVoice])
   const [cfg, update] = useShareConfig()
   const [error, setError] = useState(false)
   const [nativeCapture, setNativeCapture] = useState(false)
@@ -494,6 +505,7 @@ export default function ScreenChannel({ channel, profile, chatChannel, visitors 
             }),
           ]}
           visible={visible}
+          voice={voice}
           audience={allPeers.filter(p => !p.sharing)}
           toasts={toasts}
           onToast={() => { setChat(true); pref.set(chatKey, true) }}
@@ -539,6 +551,7 @@ export default function ScreenChannel({ channel, profile, chatChannel, visitors 
             hasAudio={!tile.own && !!tile.stream?.getAudioTracks().length} watchingName={tile.name}/>}
         />
 
+        {headSlot && createPortal(<VoiceBar room={roomRef.current} voice={voice} people={allPeers} me={endpointId}/>, headSlot)}
         {clipSaved && <div key={clipSaved.at} className="clip-toast" role="status"><Clapperboard size={15} strokeWidth={1.8}/>Clip salvo<span className="mono">{fmtClip(clipSaved.duration)}</span></div>}
         {pipTile && <MiniPlayer key={pip.id + (pip.win ? ':w' : ':f')} win={pip.win} stream={pipTile.stream} local={(pipTile.camOf ?? pipTile.id) === endpointId} mirror={!!pipTile.mirror}
           name={nameOf(pipTile.id)} mode={pip.mode} ratio={ratioOf(pip.id)} cardSize={cardSize()}
@@ -760,7 +773,7 @@ export function Stage({ tools, stream, camOnly = false, mirror = false, local, s
       {stream && diag && <Diagnostics local={local} stats={stats} sendStats={sendStats} captureEngine={captureEngine} captureStats={captureStats} />}
       {stream && (
         <div className={`stage-hud ${blocked ? 'is-pinned' : ''}`}>
-          <span className="hud-chip">
+          <span className="hud-chip" data-voice={camOnly ? undefined : streamId}>
             <span className={`live-dot ${local ? 'is-local' : ''}`} />
             {local && !camOnly ? 'voce' : watchingName}
           </span>

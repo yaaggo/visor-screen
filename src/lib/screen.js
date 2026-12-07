@@ -6,6 +6,7 @@ import { deviceKind, presencePublisher } from './presence.js'
 import { API_BASE } from './env.js'
 import { createIceLoader } from './ice.js'
 import { readInboundVideo, readOutboundVideo } from './screenStats.js'
+import { VoiceMesh } from './voice.js'
 
 const loadIce = createIceLoader(`${API_BASE}/api/turn`)
 
@@ -37,6 +38,14 @@ export class ScreenRoom {
     this.cam = null // { stream, track, audio, cleanup }: fonte camera
     this.camFlip = false // camera espelhada para todos (quem assiste espelha na exibicao)
     this.closed = false
+    // Voz (microfone opcional): malha de audio propria, sinalizada no mesmo canal (evento 'voice').
+    this.voice = new VoiceMesh({
+      me: me.id,
+      loadIce,
+      send: (to, type, data = {}) => this.channel?.send({ type: 'broadcast', event: 'voice', payload: { from: this.me.id, to, type, ...data } }),
+      onChange: () => this.emit(),
+      profileOf: (id) => this.peers.find((p) => p.id === id)?.profileId ?? null,
+    })
   }
 
   get primary() { return this.inputs.values().next().value }
@@ -64,6 +73,7 @@ export class ScreenRoom {
       captureEngine: this.captureEngine,
       captureStats: this.getCaptureStats?.(),
       remoteAudio: !!this.remote?.getAudioTracks().length,
+      voice: this.voice.snapshot(),
     })
   }
 
@@ -92,10 +102,13 @@ export class ScreenRoom {
       .on('broadcast', { event: 'signal' }, ({ payload }) => {
         if (this.channel === channel && payload?.to === this.me.id) this.onSignal(payload)
       })
+      .on('broadcast', { event: 'voice' }, ({ payload }) => {
+        if (this.channel === channel && (payload?.to === this.me.id || payload?.to === '*')) this.voice.onSignal(payload)
+      })
       .on('broadcast', { event: 'ping' }, ({ payload }) => { if (this.channel === channel) this.firePing(payload) })
       .subscribe((status) => {
         if (this.channel !== channel || this.closed) return
-        if (status === 'SUBSCRIBED') { this.retryDelay = 0; this.publisher.reset() }
+        if (status === 'SUBSCRIBED') { this.retryDelay = 0; this.publisher.reset(); this.voice.hello() }
         if (status === 'CLOSED' || status === 'CHANNEL_ERROR') this.reconnect()
         this.emit()
       })
@@ -164,6 +177,7 @@ export class ScreenRoom {
   onPresence() {
     const state = this.channel.presenceState()
     this.peers = Object.entries(state).map(([id, metas]) => ({ id, ...metas[metas.length - 1] }))
+    this.voice.onPresence(new Set(Object.keys(state)))
 
     // Espectador fora da presenca: o canal dele pode ter caido e estar reabrindo (o Supabase fecha o canal de quem
     // estoura o limite de presenca). Fechar na hora deixava a tela dele parada sem novo pedido; espera GONE_MS.
@@ -618,6 +632,7 @@ export class ScreenRoom {
 
   leave() {
     this.publisher?.close()
+    this.voice.close()
     this.closed = true
     this.stopShare(false)
     this.stopWatching()

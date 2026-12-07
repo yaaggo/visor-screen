@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, MoreHorizontal, Pencil, Cast, ImagePlus, Link2, TriangleAlert, LogOut, MessageSquare, Monitor, Plus, PhoneOff, Radio, Smartphone, Trash2, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { ArrowRight, MoreHorizontal, Pencil, Cast, ImagePlus, Link2, TriangleAlert, LogOut, MessageSquare, Mic, MicOff, Monitor, Plus, PhoneOff, Radio, Smartphone, Trash2, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import SoundToggle from './SoundToggle.jsx'
 import ServerBoard from './ServerBoard.jsx'
 import { play } from '../lib/sound.js'
@@ -392,6 +392,7 @@ export default function Shell({ profile }) {
     const id = requestAnimationFrame(() => requestAnimationFrame(() => setSnap(false)))
     return () => cancelAnimationFrame(id)
   }, [serverId, channelId])
+  const [voice, setVoice] = useState(null) // { muted, toggle } com o microfone da call ligado
   const callVisible = Boolean(call && call.id === channel?.id)
   const callLabel = call ? (connected ? 'Conectado' : 'Conectando…') : 'Desconectado'
 
@@ -431,7 +432,7 @@ export default function Shell({ profile }) {
             <div className="side-foot account-foot">
           {call ? <CallCard call={call} server={servers?.find(x => x.id === call.server_id)} connected={connected}
             live={listedVisitors.some(v => (v.endpointId ?? v.id) === endpointId && v.sharing)} here={callVisible} unread={unread}
-            onOpen={() => go(call.server_id, call.id)} onLeave={disconnect}/> : <span className="foot-idle"/>}
+            onOpen={() => go(call.server_id, call.id)} onLeave={disconnect} voice={voice}/> : <span className="foot-idle"/>}
               <ProfileMenu profile={profile} photo={photo} edit={()=>setEditing(true)} logout={logout}/>
             </div>
       </aside>}
@@ -467,11 +468,11 @@ export default function Shell({ profile }) {
             profileMenu={<ProfileMenu profile={profile} photo={photo} edit={() => setEditing(true)} logout={logout}/>}
             callCard={call && call.server_id !== serverId ? <CallCard call={call} server={servers?.find(x => x.id === call.server_id)} connected={connected}
               live={visitors.some(v => (v.endpointId ?? v.id) === endpointId && v.sharing)} here={false} unread={unread}
-              onOpen={() => go(call.server_id, call.id)} onLeave={disconnect}/> : null}
+              onOpen={() => go(call.server_id, call.id)} onLeave={disconnect} voice={voice}/> : null}
             onJoin={c => { boardJoin.current = call?.id !== c.id; go(serverId, c.id) }}
             onCreate={createChannel} onDelete={deleteChannel}/>}
           {call && <div className="call-session" hidden={!callVisible}>
-            <ScreenChannel key={call.id} channel={call} profile={profile} chatChannel={call} visible={callVisible} onUnread={setUnread}
+            <ScreenChannel key={call.id} channel={call} profile={profile} chatChannel={call} visible={callVisible} onUnread={setUnread} onVoice={setVoice}
               onConnection={setConnected} reportMember={reportMember} visitors={visitors.filter(v => v.channel === call.id)} photo={photo}
               arrival={arrival?.channelId === call.id ? arrival : null} onArrived={() => setArrival(null)}/>
           </div>}
@@ -575,13 +576,16 @@ function ChannelCrowd({ people, label, onOpen }) {
 }
 
 // Rodape: a call em andamento vira uma carta deitada (pulsa quando voce esta ao vivo).
-function CallCard({ call, server, connected, live, here, unread, onOpen, onLeave }) {
+function CallCard({ call, server, connected, live, here, unread, onOpen, onLeave, voice }) {
   return <div className={'call-card' + (live ? ' is-live' : '') + (connected ? '' : ' is-connecting') + (here ? ' is-here' : '')}>
     <button className="call-card-main" onClick={onOpen} aria-label={'Voltar para ' + call.name} data-tip={here ? call.name : 'Voltar para a call'}>
       <span className="call-card-face">{server ? <ServerFace server={server}/> : <Cast size={14}/>}</span>
       <span className="call-card-text"><b>{call.name}</b><small>{live ? 'ao vivo' : connected ? 'na call' : 'conectando'}</small></span>
       {unread > 0 ? <span className="call-card-unread" aria-label={unread + ' mensagens novas'}><MessageSquare size={12}/>{unread > 9 ? '9+' : unread}</span> : <i className="live-dot"/>}
     </button>
+    {voice && <button className={'call-card-leave call-card-mic' + (voice.muted ? ' is-muted' : '')} aria-label={voice.muted ? 'Ativar microfone' : 'Silenciar'}
+      data-tip={voice.muted ? 'Ativar microfone' : 'Silenciar'} aria-pressed={!voice.muted} onClick={voice.toggle}>
+      {voice.muted ? <MicOff size={14}/> : <Mic size={14}/>}</button>}
     <button className="call-card-leave" aria-label="Desconectar" data-tip="Desconectar" onClick={onLeave}><PhoneOff size={14}/></button>
   </div>
 }

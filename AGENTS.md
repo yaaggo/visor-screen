@@ -1,14 +1,14 @@
 # AGENTS.md — Visor (gta-screen)
 
 Guia de continuidade para agentes (Codex, Claude Code). Leia isto inteiro antes de mexer no projeto.
-Ultima atualizacao: 2026-12-06, versao 1.21.1 (captura Rust de janela minimizada, ex.: jogo em tela cheia).
+Ultima atualizacao: 2026-12-07, versao 1.22.0 (voz: microfone opcional na call).
 Ao terminar uma sessao de trabalho, atualize a secao "Estado atual".
 
 ## O que e
 
 Compartilhamento de tela ate 1080p/60 fps com chat de texto, em servidores publicos.
 Login com nome de usuario + senha de 1 a 4 caracteres (so para poder voltar com o mesmo nome).
-Sem microfone (decisao do produto). Audio: Mudo ou Tudo, com lista de apps EXCLUIDOS (o que nao deve sair),
+Microfone opcional na call (secundario, sempre comeca desligado; ver "Voz"). Audio da transmissao: Mudo ou Tudo, com lista de apps EXCLUIDOS (o que nao deve sair),
 ou o audio de uma placa de captura.
 Duas formas de uso, mesmo codigo React:
 - **Web**: https://visor-screen.vercel.app (assistir, chat, transmitir com o seletor do navegador)
@@ -58,6 +58,7 @@ src/
   lib/screenStats.js   metricas de captura, codificacao, envio, recepcao e ICE a partir de getStats()
   lib/sources.js   captureWeb / captureDesktop / captureDevice / listDevices / matchAudio
   lib/nativeCapture.js   recebe VideoFrame do preload e monta uma track WebRTC
+  lib/voice.js     VoiceMesh: voz da call (malha de audio por par, sinal 'voice' no canal da sala)
   lib/appAudio.js  AppAudioMixer: AudioWorklet por app -> MediaStreamDestination (1 track)
   lib/replay.js    ReplayBuffer do F9: WebCodecs num worker (replayWorker.js, mediabunny -> MP4); reserva: dois MediaRecorder
   lib/asciiField.js, lib/radar.js, lib/topics.js   campo ASCII do deck, radar de presenca, canais calls:<id> compartilhados
@@ -68,6 +69,8 @@ src/
   components/Login.jsx, Shell.jsx, TextChannel.jsx, ui.jsx
   components/ScreenChannel.jsx   palco + volume do espectador + ilha
   components/SharePanel.jsx      painel da ilha: fonte, grade de janelas, audio, replay, qualidade, JellySlider
+  components/Voice.jsx           controles de voz na barra do canal + painel (entrada, vozes, volume/mudo por pessoa)
+  components/VoiceLab.jsx        #/voz-teste (so dev): sala com Realtime simulado, pessoas falando por oscilador
   components/MiniPlayer.jsx      miniplayer (janela Electron carta/player / Document PiP / cartao flutuante)
   components/ClipsPage.jsx       pagina #/clips: leque de clipes + player
 supabase/config.toml   config declarativa MINIMA (so auth). `config push` so altera o que esta aqui
@@ -176,6 +179,28 @@ Medido em 2026-11-18 nesta maquina (Electron/Chromium 156, loopback local, conte
   `nvidia-smi --query-gpu=utilization.gpu,utilization.encoder --format=csv -l 1` ajuda a correlacionar a carga NVIDIA.
   Para repetir a comparacao, mantenha cena, preset, bitrate, espectadores e limite de FPS do jogo iguais.
 
+### Voz (microfone, 1.22.0)
+- Secundario e opcional: o microfone sempre comeca desligado (nada e salvo como ligado). Fica no canto da barra do canal,
+  antes da plateia (`VoiceBar`, portal em `#call-head-slot`): botao do microfone (desligado: liga; ligado: silencia/ativa),
+  fones (so com alguem falando ou com as vozes desligadas: "so a transmissao") e a seta que abre o painel: interruptor do
+  microfone + nivel, lista vertical de entradas (`visor.micDevice`), interruptor "Vozes" e quem esta com microfone, com mudo
+  e volume 0-100% por pessoa (guardados por perfil: `visor.voiceVolume`, `visor.voiceSilenced`). A carta da call na lateral
+  ganha o botao de silenciar quando o microfone esta ligado (mudo de qualquer tela).
+- Rede (`src/lib/voice.js`, dentro do `ScreenRoom`): uma RTCPeerConnection de audio por par, separada do video, aberta so
+  quando um dos dois liga o microfone. Sinal broadcast `voice` no canal `screen:<canal>` (sem presenca, por causa do limite):
+  `hi` ao assinar o canal, `state` {mic, muted}, `need` (o id maior pede; o id menor sempre oferece), `offer`/`answer`/`ice`/`bye`.
+  Um transceiver sendrecv por conexao: ligar/trocar/desligar = replaceTrack; silenciar = `track.enabled=false`. Versoes sem
+  voz nao respondem `hi` e ficam fora da malha. Saida da presenca fecha a conexao apos 15 s.
+- Captura com echoCancellation/noiseSuppression/autoGainControl. Reproducao por `<audio>` (o cancelamento de eco do navegador
+  cobre); "Vozes" desligado = todos os `<audio>` mudos (a transmissao continua). No desktop o audio Tudo ja exclui o processo do
+  Visor; na web a captura pede `restrictOwnAudio` para as vozes nao entrarem no audio do sistema transmitido.
+- Quem fala: RMS a 10 Hz (AnalyserNode) e classe `.is-speaking` direto no DOM em todo `[data-voice="<endpoint>"]` (avatar da
+  plateia, carta da mao, nome no palco, botao do microfone, linha do painel), sem re-render da sala.
+- QA em `#/voz-teste` (WebRTC real, canal simulado, duas pessoas simuladas): conexao com quem ja estava e com quem entra depois,
+  audio nos dois sentidos (RMS ~0,04 no outro lado), mudo zera o sinal e aparece para os outros, volume/silenciar/vozes nos
+  `<audio>`, saida da sala, anel de quem fala na plateia, na carta da mao e no palco, painel no celular. `npm test` passou.
+  Nao verificado: duas maquinas/redes reais, eco com caixas de som (sem fone), microfone fisico, app instalado.
+
 ### TURN
 Sem TURN, NAT simetrico/CGNAT pode nao conectar. Para ativar (Cloudflare Realtime TURN):
 ```
@@ -251,6 +276,8 @@ npx vercel deploy --prod --yes   # opcional: push em main ja publica
 - Envs: `.env.local` (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VERCEL_OIDC_TOKEN). Nao commitar.
 
 ## Estado atual
+
+1.22.0 — voz na call (2026-12-07): microfone opcional, secundario, sempre desligado ao entrar. Ver "Voz" em Transmissao.
 
 1.21.1 — captura Rust com o jogo minimizado (2026-12-06):
 

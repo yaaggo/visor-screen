@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Camera, CameraOff, FlipVertical2, Layers, MessageSquare, Monitor, PictureInPicture2, Pin, PinOff, Plus, Settings2, Smartphone, Square, Star, Undo2, WifiOff, X } from 'lucide-react'
+import { Camera, CameraOff, FlipVertical2, Layers, MessageSquare, MicOff, Monitor, PictureInPicture2, Pin, PinOff, Plus, Settings2, Smartphone, Square, Star, Undo2, VolumeX, WifiOff, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { Avatar } from './ui.jsx'
 import './table.css'
@@ -78,7 +78,7 @@ const insert = (list, index, id) => [...list.slice(0, index), id, ...list.slice(
 // borda ela some e a janela do miniplayer assume, seguindo o cursor ('prepare' | 'out' | 'in' | 'cancel').
 // ghost {id, x, y}: o miniplayer arrastado de volta sobre o app (acende a mesa/mao); apiRef.current.dropGhost solta.
 // adds: cartas brancas de transmitir [{ key, label, icon, preview }]; sem adds, showAdd mostra a carta + padrao.
-export default function CardTable({ hand, tiles, audience = [], showAdd, adds, shareFrom = null, toasts = [], onPlace, onReturn, onPeek, onAdd, onToast, renderStage, onPip, onPipDrag, ghost, apiRef,
+export default function CardTable({ hand, tiles, audience = [], voice = null, showAdd, adds, shareFrom = null, toasts = [], onPlace, onReturn, onPeek, onAdd, onToast, renderStage, onPip, onPipDrag, ghost, apiRef,
   visible = true, shareOpen = false, shareTitle = 'Transmitir', shareContent = null, onShareClose, onShareSettings, onStopShare, onCamOff, onCamFlip }) {
   const felt = useRef(null)
   const handRef = useRef(null)
@@ -101,7 +101,7 @@ export default function CardTable({ hand, tiles, audience = [], showAdd, adds, s
   const [drag, setDrag] = useState(null) // { id, kind: 'hand' | 'tile', target }
   // Plateia no canto superior direito do app (barra do canal); sem a barra (mesa de teste), fica sobre a mesa.
   const [headSlot, setHeadSlot] = useState(null)
-  useEffect(() => { setHeadSlot(document.getElementById('call-head-slot')) }, [])
+  useEffect(() => { setHeadSlot(visible ? document.getElementById('call-head-slot') : null) }, [visible])
 
   useLayoutEffect(() => {
     const el = felt.current
@@ -366,7 +366,11 @@ export default function CardTable({ hand, tiles, audience = [], showAdd, adds, s
   }
 
   const audienceEl = !!audience.length && <div className="table-audience" aria-label="Na sala">
-          {audience.slice(0, 5).map(p => <span key={p.id} data-tip={p.name}><Avatar id={p.profileId} revision={p.photo} name={p.name} size={26}/></span>)}
+          {audience.slice(0, 5).map(p => {
+            const vs = voice?.peers.find(x => x.id === p.id)
+            return <span key={p.id} data-tip={p.name} data-voice={p.id} className={vs?.mic ? 'has-mic' : undefined}><Avatar id={p.profileId} revision={p.photo} name={p.name} size={26}/>
+              {vs?.mic && (vs.muted || vs.silenced) && <i className="audience-mic" aria-hidden>{vs.silenced ? <VolumeX size={8} strokeWidth={2.4}/> : <MicOff size={8} strokeWidth={2.4}/>}</i>}</span>
+          })}
           {audience.length > 5 && <span className="audience-more">+{audience.length - 5}</span>}
         </div>
   const addCards = adds ?? (showAdd ? [{ key: 'share', label: 'Transmitir' }] : [])
@@ -427,6 +431,7 @@ export default function CardTable({ hand, tiles, audience = [], showAdd, adds, s
           </button>
           }
           return <button key={card.id} className={'hand-card' + (card.own ? ' is-own' : '') + (card.pip ? ' is-pip' : '')} data-z={z} style={style}
+            data-voice={card.cam || card.pip ? undefined : card.id}
             aria-label={(card.own ? 'Sua transmissão' : card.name) + (card.cam ? ' · câmera' : '') + (card.pip ? ' · no miniplayer, voltar para a mesa' : ' · colocar na mesa')}
             data-tip={card.pip ? 'No miniplayer' : undefined}
             onPointerDown={e => handDown(e, card)}

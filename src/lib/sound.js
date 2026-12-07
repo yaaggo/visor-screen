@@ -138,6 +138,20 @@ export const SOUNDS = {
       noise(t, { type: 'highpass', from: 3000, to: 6000, sweep: 0.5, attack: 0.25, peak: 0.02, release: 0.5 })
     },
   },
+  micOn: {
+    label: 'Microfone aberto', use: 'Você ligou ou tirou o mudo do microfone',
+    play(t) {
+      tone(t, { from: 660, attack: 0.004, peak: 0.05, release: 0.09 })
+      tone(t + 0.07, { from: 990, attack: 0.004, peak: 0.05, release: 0.14 })
+    },
+  },
+  micOff: {
+    label: 'Microfone fechado', use: 'Você desligou ou silenciou o microfone',
+    play(t) {
+      tone(t, { from: 990, attack: 0.004, peak: 0.045, release: 0.09 })
+      tone(t + 0.07, { from: 560, attack: 0.004, peak: 0.045, release: 0.16 })
+    },
+  },
   stop: {
     label: 'Fim da transmissão', use: 'Você parou de transmitir',
     play(t) { ;[784, 659.3, 523.3].forEach((f, i) => tone(t + i * 0.07, { from: f, attack: 0.01, peak: 0.05, release: 0.35 })) },

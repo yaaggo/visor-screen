@@ -155,3 +155,79 @@
 /* Campo ASCII leve atras da mesa (useAsciiField light): aparece em volta da mesa e, de leve, atraves da mesa vazia */
 .stage-wrap.with-table { isolation:isolate }
 .room-field { position:absolute; inset:0; width:100%; height:100%; z-index:-1; pointer-events:none; opacity:.8 }
+
+/* ---------- Voz (microfone opcional, canto da barra do canal) ---------- */
+.voice-bar { order:-1; display:flex; align-items:center; gap:1px; padding:2px; margin-right:6px; border-radius:12px; border:1px solid transparent;
+  transition:background var(--t-fast), border-color var(--t-fast) }
+.voice-bar.is-on, .voice-bar.is-open { background:var(--surface); border-color:var(--line) }
+.voice-btn { position:relative; width:30px; height:30px; display:grid; place-items:center; border-radius:9px; color:var(--faint);
+  transition:color var(--t-fast), background var(--t-fast), box-shadow .15s var(--out), scale var(--t-med) var(--spring) }
+.voice-btn:hover { color:var(--text); background:var(--hover) }
+.voice-btn:active { scale:.9 }
+.voice-more { width:22px; color:var(--faint) }
+.voice-bar.is-open .voice-more { color:var(--text) }
+.voice-bar.is-open .voice-more svg { rotate:180deg }
+.voice-more svg { transition:rotate var(--t-med) var(--spring) }
+.voice-bar.is-on .voice-mic { color:var(--white) }
+.voice-bar.is-muted .voice-mic { color:var(--text); background:var(--hover) }
+.voice-mic.is-speaking { box-shadow:inset 0 0 0 1.5px var(--white) }
+.voice-mic.is-shake { animation:shake 400ms var(--out) }
+.voice-deaf { color:var(--muted) }
+.voice-deaf.is-deaf { color:var(--text); background:var(--hover) }
+.voice-count { position:absolute; top:1px; right:-3px; min-width:13px; height:13px; padding:0 3px; border-radius:7px; display:grid; place-items:center;
+  font-size:9px; line-height:1; background:var(--white); color:var(--ink) }
+
+.voice-panel { position:fixed; z-index:60; width:288px; padding:6px; border-radius:var(--r-lg); background:var(--raised); border:1px solid var(--line-strong);
+  box-shadow:0 20px 50px -12px rgb(0 0 0 / .7); transform-origin:top right; animation:vp-in var(--t-med) var(--spring) both }
+@keyframes vp-in { from { opacity:0; scale:.7; filter:blur(5px) } to { opacity:1; scale:1; filter:none } }
+.vp-row { display:flex; align-items:center; gap:10px; min-height:40px; padding:4px 6px }
+.vp-row + .dd-list, .vp-mics + .vp-row { margin-top:2px }
+.vp-mics + .vp-row { border-top:1px solid var(--line); padding-top:8px }
+.vp-label { flex:1; min-width:0; font-size:13px; color:var(--text) }
+.vp-icon { width:28px; height:28px; flex:none; display:grid; place-items:center; border-radius:8px; background:var(--surface); border:1px solid var(--line); color:var(--muted) }
+.vp-icon.is-on { color:var(--white) }
+.vp-meter { flex:1; height:6px; border-radius:999px; background:var(--line-strong); overflow:hidden }
+.vp-meter i { display:block; height:100%; width:calc(var(--lv, 0) * 100%); border-radius:inherit; background:var(--white) }
+.vp-meter.is-muted { opacity:.4 }
+.vp-switch { position:relative; width:34px; height:20px; flex:none; border-radius:999px; background:var(--line-strong); transition:background var(--t-fast) }
+.vp-switch i { position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:50%; background:var(--muted);
+  transition:translate var(--t-med) var(--spring), background var(--t-fast) }
+.vp-switch.is-on { background:var(--white) }
+.vp-switch.is-on i { translate:14px 0; background:var(--ink) }
+.vp-switch.is-busy { opacity:.6 }
+.vp-mics { max-height:156px; padding:0 2px }
+.vp-mics .dd-row { min-height:32px; font-size:12px }
+.vp-people { list-style:none; margin:4px 0 0; padding:6px 0 0; border-top:1px solid var(--line); max-height:220px; overflow-y:auto; scrollbar-width:thin;
+  transition:opacity var(--t-fast) }
+.vp-people.is-deaf { opacity:.45 }
+.vp-person { display:grid; grid-template-columns:26px minmax(0,1fr) 28px 72px 32px; align-items:center; gap:7px; padding:4px 6px; border-radius:10px }
+.vp-person:hover { background:var(--hover) }
+.vp-avatar { position:relative; display:grid; border-radius:50%; transition:box-shadow .15s var(--out) }
+.vp-avatar.is-speaking { box-shadow:0 0 0 2px var(--raised), 0 0 0 3.5px var(--white) }
+.vp-badge { position:absolute; right:-3px; bottom:-3px; width:14px; height:14px; display:grid; place-items:center; border-radius:50%;
+  background:var(--raised); border:1px solid var(--line-strong); color:var(--muted) }
+.vp-name { font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.vp-person.is-silenced .vp-name, .vp-person.is-silenced .vp-avatar { opacity:.45 }
+.vp-mute { width:28px; height:28px; display:grid; place-items:center; border-radius:8px; color:var(--muted) }
+.vp-mute:hover, .vp-person.is-silenced .vp-mute { color:var(--text); background:var(--surface) }
+.vp-range { width:100% }
+.vp-pct { font-size:10px; color:var(--muted); text-align:right }
+
+/* Quem esta falando: anel branco no avatar da plateia, na carta da mao e no nome do palco */
+.table-audience > span { position:relative; transition:box-shadow .15s var(--out) }
+.table-audience > span.is-speaking { box-shadow:0 0 0 2px var(--bg), 0 0 0 3.5px var(--white); z-index:1 }
+.table-felt > .table-audience > span.is-speaking { box-shadow:0 0 0 2px #0b0b0b, 0 0 0 3.5px var(--white) }
+.audience-mic { position:absolute; right:-3px; bottom:-3px; width:13px; height:13px; display:grid; place-items:center; border-radius:50%;
+  background:#222; border:1.5px solid var(--bg); color:var(--muted) }
+.hand-card.is-speaking .hand-art { outline:2px solid var(--white); outline-offset:2px }
+.hud-chip.is-speaking { box-shadow:inset 0 0 0 1.5px var(--white) }
+.call-card-mic.is-muted { color:var(--text) }
+
+@media (max-width:600px) {
+  .voice-panel { width:min(288px, calc(100vw - 16px)) }
+  .voice-bar { margin-right:2px }
+}
+@media (prefers-reduced-motion:reduce) {
+  .voice-panel { animation:none }
+  .voice-mic.is-shake { animation:none }
+}
