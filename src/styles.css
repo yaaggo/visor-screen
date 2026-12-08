@@ -2290,6 +2290,7 @@ button:disabled {
 @keyframes update-in {from{opacity:0;scale:.6;filter:blur(3px)} to{opacity:1;scale:1;filter:none}}
 @media(prefers-reduced-motion:reduce){.desktop-update{animation:none}}
 .desktop-update .spin {animation:spin .9s linear infinite}
+.desktop-update.is-mobile {right:calc(14px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top))}
 .server-header .server-cover {animation:none} /* a entrada da capa e o voo da carta (coverFlight) */
 
 /* ---------- Lateral com cartas (1.8) ---------- */

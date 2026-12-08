@@ -1,7 +1,7 @@
 # AGENTS.md — Visor (gta-screen)
 
 Guia de continuidade para agentes (Codex, Claude Code). Leia isto inteiro antes de mexer no projeto.
-Ultima atualizacao: 2026-12-08, versao 1.24.0 (controle remoto mais fluido + inicializacao mais leve).
+Ultima atualizacao: 2026-12-08, versao 1.25.0 (atualizacao do app Android pelo proprio app).
 Ao terminar uma sessao de trabalho, atualize a secao "Estado atual".
 
 ## O que e
@@ -14,8 +14,8 @@ Duas formas de uso, mesmo codigo React:
 - **Web**: https://visor-screen.vercel.app (assistir, chat, transmitir com o seletor do navegador)
 - **Desktop Windows (Electron)**: instalador em `release/`. Adiciona seletor proprio de tela/janela
   e captura de audio por aplicativo via helper nativo.
-- **Android (Capacitor 8)**: `release/Visor-<versao>.apk`, mesmo bundle web num WebView (instalacao manual,
-  sem auto-update). Ver "Android".
+- **Android (Capacitor 8)**: `release/Visor-<versao>.apk`, mesmo bundle web num WebView (primeira instalacao manual;
+  depois o app se atualiza com um toque, ver "Android").
 
 Paleta preto/branco/cinza, sem emoji, sem textos longos: so icones (lucide) e motion.
 Referencia de motion: https://designbookmark.com/motion
@@ -62,6 +62,7 @@ src/
   lib/screenStats.js   metricas de captura, codificacao, envio, recepcao e ICE a partir de getStats()
   lib/sources.js   captureWeb / captureDesktop / captureDevice / listDevices / matchAudio
   lib/nativeCapture.js   recebe VideoFrame do preload e monta uma track WebRTC
+  lib/apkUpdate.js atualizacao do APK (manifesto + ponte VisorNative), mesma interface do atualizador desktop
   lib/remote.js    controle remoto: RemoteHost (PC), RemoteClient (celular/PC), canal remote:<uid>, qualidades
   lib/voice.js     VoiceMesh: voz da call (malha de audio por par, sinal 'voice' no canal da sala)
   lib/appAudio.js  AppAudioMixer: AudioWorklet por app -> MediaStreamDestination (1 track)
@@ -247,6 +248,14 @@ Medido em 2026-11-18 nesta maquina (Electron/Chromium 156, loopback local, conte
 - Assinatura: `~/.visor-android/visor-release.jks` + `keystore.properties` (fora do repo; NAO perder: atualizacoes do APK
   exigem a mesma chave; SHA-256 a1eec512...491de167).
 - Capacitor 8 (o 9 exige Node 24). Ponte `VisorNative.keepAwake/immersive`; voltar chama `window.__visorBack`.
+- Atualizacao (1.25.0): `publish-update.ps1` tambem envia `desktop-updates/android/Visor-<v>.apk` e
+  `android/latest.json` {version,size,sha256} (bucket privado, leitura autenticada). `src/lib/apkUpdate.js` imita a API do
+  atualizador do desktop para o `UpdateButton`: le o manifesto com o token da sessao, compara com `VisorNative.version()`
+  (versionName) e chama `VisorNative.downloadUpdate` (MainActivity: baixa no cache/updates, confere tamanho e SHA-256,
+  avisa `window.__visorApk('ready'|'error', v)`). O icone aparece so no deck (canto superior direito). Tocar =
+  `VisorNative.installUpdate`: sem a permissao REQUEST_INSTALL_PACKAGES abre a tela "instalar apps desconhecidos" e
+  devolve 'permission'; com ela abre o instalador do Android ('opened'), que pede um toque em Atualizar. Instalacao
+  silenciosa nao existe fora da Play Store. A chave de assinatura precisa ser sempre a mesma (senao o Android recusa).
 - QA no emulador: AVD `visor_qa`; para apontar o WebView ao Vite, build debug temporario com `server.url` e `adb reverse`
   (restaurar o config depois).
 
@@ -325,6 +334,14 @@ npx vercel deploy --prod --yes   # opcional: push em main ja publica
 - Envs: `.env.local` (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VERCEL_OIDC_TOKEN). Nao commitar.
 
 ## Estado atual
+
+1.25.0 — app Android se atualiza (2026-12-08). Ver "Atualizacao (1.25.0)" em Android.
+- QA no emulador (build debug com a ponte real, chamada pelo devtools do WebView): version() = 1.25.0; argumentos
+  invalidos ignorados; download do APK real do bucket em ~9 s com 'ready'; segunda chamada usa o arquivo em cache; SHA
+  errado da 'error' e apaga; sem permissao abre "Install unknown apps" ('permission'); com permissao abre "Update this
+  app?" do instalador ('opened'). Testes em tests/apkUpdate.test.js (manifesto, versao 1.10 > 1.9, tamanho invalido).
+- Nao verificado: o ciclo completo 1.25.0 -> proxima versao num celular real (a 1.24.0 nao tem o atualizador: a 1.25.0
+  ainda precisa ser instalada pelo link).
 
 1.24.0 — controle remoto mais fluido e inicializacao mais leve (2026-12-08):
 - Controle remoto: ver "Fluidez (1.24.0)" em Controle remoto. Verificado: lab de celular (gestos, cursor sobreposto) e

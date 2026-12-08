@@ -451,7 +451,7 @@ export default function Shell({ profile }) {
 
   return (
     <div className={`shell ${!serverId ? 'in-hub' : ''} ${server && !channel ? 'is-board' : ''} ${collapsed ? 'is-collapsed' : ''} ${snap ? 'snap' : ''}`}>
-      <UpdateButton/>
+      <UpdateButton away={!!serverId || showRemote || !!clips}/>
       <Tooltips/>
       {serverPhoto && <ProfilePhoto server={serverPhoto} saved={revision =>
         setServers(rows => rows.map(row => row.id === serverPhoto.id ? {...row,photo_revision:revision} : row))}
