@@ -1,7 +1,7 @@
 {
   "name": "visor-screen",
   "private": true,
-  "version": "1.22.0",
+  "version": "1.23.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -14,12 +14,17 @@
     "native:capture": "cargo build --release --locked --manifest-path electron/capture-rs/Cargo.toml",
     "desktop": "vite build && electron .",
     "desktop:dev": "cross-env VISOR_DEV_URL=http://localhost:5173 electron .",
-    "dist:win": "npm run native:capture && vite build && electron-builder --win"
+    "dist:win": "npm run native:capture && vite build && electron-builder --win",
+    "android:sync": "vite build && cap sync android",
+    "dist:android": "node scripts/dist-android.mjs"
   },
   "engines": {
     "node": ">=22.12.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^8.3.8",
+    "@capacitor/cli": "^8.3.8",
+    "@capacitor/core": "^8.3.8",
     "@fontsource-variable/inter": "5.2.8",
     "@supabase/supabase-js": "2.119.0",
     "@vitejs/plugin-react": "^6.3.0",
@@ -56,6 +61,10 @@
       {
         "from": "electron/capture-rs/target/release/visor-capture.exe",
         "to": "bin/visor-capture.exe"
+      },
+      {
+        "from": "electron/capture-rs/target/release/visor-input.exe",
+        "to": "bin/visor-input.exe"
       }
     ],
     "win": {

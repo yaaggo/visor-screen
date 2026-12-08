@@ -17,6 +17,39 @@ import UpdateButton from './UpdateButton.jsx'
 import Tooltips from './Tooltips.jsx'
 import ProfilePhoto from './ProfilePhoto.jsx'
 import ScreenChannel from './ScreenChannel.jsx'
+import RemotePage, { RemoteHostOverlay } from './RemotePage.jsx'
+import { RemoteHost, remoteAllowed } from '../lib/remote.js'
+
+// Este PC recebendo controle remoto (desktop, conta liberada, "Permitir" ligado). Vive no Shell: funciona em
+// qualquer tela do app, inclusive com o Visor minimizado.
+function useRemoteHost(profile) {
+  const can = !!window.visor?.remote && remoteAllowed(profile)
+  const [available, setAvailable] = useState(false)
+  const [enabled, setEnabled] = useState(() => localStorage.getItem('visor.remoteHost') === '1')
+  const [snap, setSnap] = useState(null)
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!can) return
+    let alive = true
+    window.visor.remote.available().then(v => alive && setAvailable(!!v)).catch(() => {})
+    return () => { alive = false }
+  }, [can])
+  useEffect(() => {
+    if (!can || !available || !enabled) { setSnap(null); return }
+    const host = new RemoteHost({ supabase, uid: profile.id, onChange: setSnap })
+    ref.current = host
+    host.start()
+    return () => { host.stop(); ref.current = null }
+  }, [can, available, enabled, profile.id])
+  return {
+    can, available, enabled, snap,
+    setEnabled: v => { localStorage.setItem('visor.remoteHost', v ? '1' : '0'); setEnabled(v) },
+    approve: () => ref.current?.approve(),
+    deny: () => ref.current?.deny(),
+    forget: device => ref.current?.forget(device),
+    end: () => ref.current?.end('bye'),
+  }
+}
 
 // Lista viva de uma tabela (select inicial + realtime)
 function useLive(table, filter, order, deps) {
@@ -97,7 +130,9 @@ function coverFlight(move, item) {
 }
 
 export default function Shell({ profile }) {
-  const { serverId, channelId, clips, join } = useRoute()
+  const { serverId, channelId, clips, join, remote } = useRoute()
+  const remoteHost = useRemoteHost(profile)
+  const showRemote = !serverId && remote && remoteAllowed(profile)
   const [servers, setServers] = useLive('servers', null, 'created_at', [])
   const [channels, setChannels] = useLive('channels', serverId ? ['server_id', serverId] : false, 'created_at', [serverId])
   const [collapsed, setCollapsed] = useState(false)
@@ -456,10 +491,11 @@ export default function Shell({ profile }) {
           {join && <div className="boot"><span className="boot-dot"/></div>}
           {joinFailed > 0 && createPortal(<div className="clip-toast join-fail" role="status" key={joinFailed}><TriangleAlert size={14} strokeWidth={2}/>Convite inválido</div>, document.body)}
           {!serverId && clips && window.visor?.clips && <ClipsPage onBack={() => go(null)}/>}
-          {!serverId && !join && !(clips && window.visor?.clips) && servers && <ServerHub call={call ? { server:servers.find(s => s.id === call.server_id), name:call.name, connected,
+          {showRemote && <RemotePage profile={profile} host={remoteHost} onBack={() => go(null)}/>}
+          {!serverId && !join && !showRemote && !(clips && window.visor?.clips) && servers && <ServerHub call={call ? { server:servers.find(s => s.id === call.server_id), name:call.name, connected,
               live:visitors.some(v => (v.endpointId ?? v.id) === endpointId && v.channel === call.id && v.sharing) } : null}
             onResume={node => { const row = servers.find(s => s.id === call?.server_id); if (row) openServer(row, node) }} onHangup={disconnect}
-            activity={radar} ownerId={profile.id} onDelete={deleteServer} onLeave={leaveServer} returningId={origin.current?.id} servers={servers} onSubmit={submitServer} onOpen={openServer} editProfile={() => setEditing(true)} logout={logout}/>}
+            activity={radar} remote={remoteAllowed(profile)} ownerId={profile.id} onDelete={deleteServer} onLeave={leaveServer} returningId={origin.current?.id} servers={servers} onSubmit={submitServer} onOpen={openServer} editProfile={() => setEditing(true)} logout={logout}/>}
           {server && !channel && <ServerBoard key={server.id} server={server} owner={isOwner} returning={returning}
             channels={knownChannels?.filter(c => c.kind === 'screen' && c.server_id === serverId) ?? []}
             people={listedVisitors} me={{ id: endpointId, profileId: profile.id, name: profile.username, photo }}
@@ -478,6 +514,7 @@ export default function Shell({ profile }) {
           </div>}
         </div>
       </main>
+      <RemoteHostOverlay host={remoteHost}/>
     </div>
   )
 }

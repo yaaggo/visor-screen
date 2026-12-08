@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react'
+import { native } from './env.js'
 
 // Rotas por hash:
 //   #/s/<serverId>/<channelId>   servidor / sala
 //   #/j/<convite>/<channelId>/<perfil>   link da sala: entra no servidor pelo codigo de convite, abre a sala e
 //                                        assiste a transmissao de quem mandou o link
 //   #/clips                      clipes (desktop)
+//   #/remoto                     controle remoto do proprio PC (so contas liberadas, ver lib/remote.js)
 function parse() {
   const [, kind, a, b, c] = location.hash.replace(/^#/, '').split('/')
   if (kind === 's') return { serverId: a || null, channelId: b || null }
   if (kind === 'j' && a) return { serverId: null, channelId: null, join: { code: decodeURIComponent(a), channelId: b || null, from: c || null } }
-  return { serverId: null, channelId: null, clips: kind === 'clips' }
+  return { serverId: null, channelId: null, clips: kind === 'clips', remote: kind === 'remoto' }
 }
 
 export function useRoute() {
@@ -35,6 +37,6 @@ export function replaceRoute(serverId, channelId) {
 // Link da sala para mandar a alguem. No app desktop (file://) aponta para a versao web.
 const WEB = 'https://visor-screen.vercel.app/'
 export function roomLink(inviteCode, channelId, fromProfileId) {
-  const base = location.protocol.startsWith('http') ? location.origin + location.pathname : WEB
+  const base = location.protocol.startsWith('http') && !native ? location.origin + location.pathname : WEB
   return `${base}#/j/${encodeURIComponent(inviteCode)}/${channelId}${fromProfileId ? `/${fromProfileId}` : ''}`
 }

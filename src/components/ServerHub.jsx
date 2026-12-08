@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowLeft, ArrowRight, Cast, ChevronLeft, ChevronRight, Clapperboard, DoorOpen, Layers, LogIn, LogOut, Plus, Radio, Trash2, UserRound, Users, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Cast, ChevronLeft, ChevronRight, Clapperboard, DoorOpen, MonitorSmartphone, Layers, LogIn, LogOut, Plus, Radio, Trash2, UserRound, Users, X } from 'lucide-react'
 import { ServerFace, serverInitials, serverPhotoUrl, usePopover } from './ui.jsx'
 import './deck.css'
 import { play } from '../lib/sound.js'
@@ -46,7 +46,7 @@ function Face({server, live}) {
 }
 
 // activity (opcional): { [serverId]: { people, live } } vindo da presenca; acende cartas, aneis e contagens.
-export default function ServerHub({ servers, ownerId, onDelete, onLeave, returningId, onOpen, onSubmit, editProfile, logout, call, onResume, onHangup, activity, clipsRoute = '#/clips' }) {
+export default function ServerHub({ servers, ownerId, onDelete, onLeave, returningId, onOpen, onSubmit, editProfile, logout, call, onResume, onHangup, activity, clipsRoute = '#/clips', remote = false }) {
   const account = usePopover()
   const serversPerPage = usePerPage()
   // A call em andamento fica no centro do deck, fora da mao.
@@ -464,6 +464,7 @@ export default function ServerHub({ servers, ownerId, onDelete, onLeave, returni
     <header className="hub-titlebar"><div ref={account.ref} className="hub-account">
       <button className="hub-brand" aria-label="Menu da conta" aria-expanded={account.open} onClick={()=>account.setOpen(!account.open)}><i className="brand-mark" aria-hidden/>Visor</button>
       {window.visor?.clips && <button className="hub-clips" aria-label="Clipes" data-tip="Clipes" onClick={goClips}><Clapperboard size={16} strokeWidth={1.8}/></button>}
+      {remote && <button className="hub-clips" aria-label="Controle remoto" data-tip="Remoto" onClick={()=>{ location.hash = '#/remoto' }}><MonitorSmartphone size={16} strokeWidth={1.8}/></button>}
       {account.open && <div className="hub-account-menu"><button onClick={()=>{account.setOpen(false);editProfile()}}><UserRound size={15}/>Perfil</button><SoundToggle size={15}/><button onClick={logout}><LogOut size={15}/>Sair</button></div>}
     </div></header>
     <div ref={center} className={'deck-center step-'+step}>

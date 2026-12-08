@@ -5,6 +5,7 @@ const path = require('node:path')
 const audio = require('./audio.cjs')
 const registerCapture = require('./capture.cjs')
 const { setupMini } = require('./mini.cjs')
+const { registerRemote } = require('./remote.cjs')
 
 const DEV_URL = process.env.VISOR_DEV_URL // ex.: http://localhost:5173
 const MEDIA_PERMS = new Set(['media', 'display-capture', 'clipboard-sanitized-write', 'fullscreen'])
@@ -25,6 +26,7 @@ let miniCtl = null // miniplayer (mini.cjs), criado no app.whenReady
 let priorityQueue = Promise.resolve()
 let priorityRequested = false
 let stopCapture = () => {}
+let stopRemote = () => {}
 
 function setStreamingPriority(enabled) {
   if (enabled === priorityRequested) return priorityQueue
@@ -106,11 +108,13 @@ function createWindow() {
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
 
   win.webContents.on('render-process-gone', () => {
+    stopRemote()
     stopCapture()
     setStreamingPriority(false)
   })
   win.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) {
+      stopRemote()
       stopCapture()
       setStreamingPriority(false)
     }
@@ -118,6 +122,7 @@ function createWindow() {
   win.on('closed', () => {
     miniCtl?.close() // o miniplayer nao segura o app aberto sem a janela principal
     audio.stopAll()
+    stopRemote()
     stopCapture()
     setStreamingPriority(false)
     win = null
@@ -136,6 +141,7 @@ app.whenReady().then(() => {
   require('./clips.cjs').setupClips(() => win)
   miniCtl = setupMini(() => win)
   stopCapture = registerCapture(() => win)
+  stopRemote = registerRemote(() => win)
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(MEDIA_PERMS.has(perm)))
   session.defaultSession.setPermissionCheckHandler((_wc, perm) => MEDIA_PERMS.has(perm))
 

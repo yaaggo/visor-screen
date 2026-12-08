@@ -67,4 +67,15 @@ contextBridge.exposeInMainWorld('visor', {
     onCursor: (callback) => subscribe('mini:cursor', callback),
   },
   onReplaySave: (callback) => subscribe('replay:save', callback),
+  // Controle remoto deste PC (remote.cjs + visor-input.exe)
+  remote: {
+    available: () => ipcRenderer.invoke('remote:available'),
+    hostname: () => ipcRenderer.invoke('remote:hostname'),
+    displays: () => ipcRenderer.invoke('remote:displays'),
+    session: (opts) => ipcRenderer.invoke('remote:session', opts),
+    display: (id) => ipcRenderer.invoke('remote:display', id),
+    clipboard: (text) => ipcRenderer.invoke('remote:clipboard', text),
+    cursor: () => ipcRenderer.invoke('remote:cursor'),
+    input: (m) => ipcRenderer.send('remote:input', m),
+  },
 })

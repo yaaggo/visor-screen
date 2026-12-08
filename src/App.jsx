@@ -18,9 +18,11 @@ const DeckLab = import.meta.env.DEV ? lazy(() => import('./components/DeckLab.js
 // Sala de teste da voz: so no `npm run dev`, em #/voz-teste (sem login, Realtime simulado).
 const VoiceLab = import.meta.env.DEV ? lazy(() => import('./components/VoiceLab.jsx')) : null
 const SoundLab = lazy(() => import('./components/SoundLab.jsx'))
+// Controle remoto de teste: so no `npm run dev`, em #/remoto-teste (sem login, canal simulado).
+const RemoteLab = import.meta.env.DEV ? lazy(() => import('./components/RemoteLab.jsx')) : null
 // Clipes de teste: so no `npm run dev` no Electron, em #/clips-teste (sem login; volta para o deck de teste).
 const ClipsPage = import.meta.env.DEV ? lazy(() => import('./components/ClipsPage.jsx')) : null
-const page = () => location.hash === '#/sons' ? 'sons' : TableLab && location.hash === '#/mesa-teste' ? 'mesa' : VoiceLab && location.hash === '#/voz-teste' ? 'voz' : DeckLab && location.hash.startsWith('#/deck-teste') ? 'deck' : ClipsPage && window.visor?.clips && location.hash === '#/clips-teste' ? 'clips' : null
+const page = () => location.hash === '#/sons' ? 'sons' : RemoteLab && location.hash.startsWith('#/remoto-teste') ? 'remoto' : TableLab && location.hash === '#/mesa-teste' ? 'mesa' : VoiceLab && location.hash === '#/voz-teste' ? 'voz' : DeckLab && location.hash.startsWith('#/deck-teste') ? 'deck' : ClipsPage && window.visor?.clips && location.hash === '#/clips-teste' ? 'clips' : null
 
 export default function App() {
   const [lab, setLab] = useState(page)
@@ -72,7 +74,7 @@ export default function App() {
     }
   }, [])
 
-  if (lab) return <Suspense fallback={null}>{lab === 'sons' ? <SoundLab/> : lab === 'voz' ? <VoiceLab/> : lab === 'deck' ? <DeckLab/> : lab === 'clips' ? <div style={{ position: 'fixed', inset: 0, display: 'grid' }}><ClipsPage onBack={() => { location.hash = '#/deck-teste' }}/></div> : <TableLab/>}</Suspense>
+  if (lab) return <Suspense fallback={null}>{lab === 'sons' ? <SoundLab/> : lab === 'remoto' ? <RemoteLab/> : lab === 'voz' ? <VoiceLab/> : lab === 'deck' ? <DeckLab/> : lab === 'clips' ? <div style={{ position: 'fixed', inset: 0, display: 'grid' }}><ClipsPage onBack={() => { location.hash = '#/deck-teste' }}/></div> : <TableLab/>}</Suspense>
   const loading = <div className="boot"><span className="boot-dot" /></div>
   if (state.status === 'retry') return <div className="boot boot-retry">
     <span role="status">Reconectando…</span>

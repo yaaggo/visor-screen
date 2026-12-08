@@ -1,7 +1,7 @@
 # AGENTS.md — Visor (gta-screen)
 
 Guia de continuidade para agentes (Codex, Claude Code). Leia isto inteiro antes de mexer no projeto.
-Ultima atualizacao: 2026-12-07, versao 1.22.0 (voz: microfone opcional na call).
+Ultima atualizacao: 2026-12-08, versao 1.23.0 (controle remoto do proprio PC + app Android).
 Ao terminar uma sessao de trabalho, atualize a secao "Estado atual".
 
 ## O que e
@@ -14,6 +14,8 @@ Duas formas de uso, mesmo codigo React:
 - **Web**: https://visor-screen.vercel.app (assistir, chat, transmitir com o seletor do navegador)
 - **Desktop Windows (Electron)**: instalador em `release/`. Adiciona seletor proprio de tela/janela
   e captura de audio por aplicativo via helper nativo.
+- **Android (Capacitor 8)**: `release/Visor-<versao>.apk`, mesmo bundle web num WebView (instalacao manual,
+  sem auto-update). Ver "Android".
 
 Paleta preto/branco/cinza, sem emoji, sem textos longos: so icones (lucide) e motion.
 Referencia de motion: https://designbookmark.com/motion
@@ -45,6 +47,8 @@ electron/
   capture.cjs      fonte selecionada, ciclo de vida do motor Rust e texturas compartilhadas
   capture-rs/      helper Rust (WGC/D3D11) usado pelo motor experimental
   clips.cjs        pasta Videos\Visor Clips (salvar/listar/ler/Lixeira) e F9 global do replay
+  remote.cjs       controle remoto (host): telas, sessao, cursor, area de transferencia, entrada -> visor-input.exe
+  capture-rs/src/bin/visor-input.rs   helper Rust de entrada (SendInput) lido do stdin
   mini.cjs         janela do miniplayer: segue o cursor, tamanho animado, gruda nas bordas, avisa o cursor sobre o app
   native/visor-audio.cpp   helper nativo; build.cmd compila em native/bin/
   icon.png, icon.ico
@@ -58,6 +62,7 @@ src/
   lib/screenStats.js   metricas de captura, codificacao, envio, recepcao e ICE a partir de getStats()
   lib/sources.js   captureWeb / captureDesktop / captureDevice / listDevices / matchAudio
   lib/nativeCapture.js   recebe VideoFrame do preload e monta uma track WebRTC
+  lib/remote.js    controle remoto: RemoteHost (PC), RemoteClient (celular/PC), canal remote:<uid>, qualidades
   lib/voice.js     VoiceMesh: voz da call (malha de audio por par, sinal 'voice' no canal da sala)
   lib/appAudio.js  AppAudioMixer: AudioWorklet por app -> MediaStreamDestination (1 track)
   lib/replay.js    ReplayBuffer do F9: WebCodecs num worker (replayWorker.js, mediabunny -> MP4); reserva: dois MediaRecorder
@@ -70,9 +75,13 @@ src/
   components/ScreenChannel.jsx   palco + volume do espectador + ilha
   components/SharePanel.jsx      painel da ilha: fonte, grade de janelas, audio, replay, qualidade, JellySlider
   components/Voice.jsx           controles de voz na barra do canal + painel (entrada, vozes, volume/mudo por pessoa)
+  components/RemotePage.jsx      #/remoto: lista de PCs, sessao (gestos, teclado, atalhos), aprovacao no PC (RemoteHostOverlay)
+  components/RemoteLab.jsx       #/remoto-teste (so dev): PC simulado em canvas; ?real usa o Electron de verdade
   components/VoiceLab.jsx        #/voz-teste (so dev): sala com Realtime simulado, pessoas falando por oscilador
   components/MiniPlayer.jsx      miniplayer (janela Electron carta/player / Document PiP / cartao flutuante)
   components/ClipsPage.jsx       pagina #/clips: leque de clipes + player
+android/               projeto Capacitor (MainActivity: ponte VisorNative + voltar); scripts/dist-android.mjs gera o APK
+capacitor.config.json  appId app.visor.mobile, webDir dist. NUNCA commitar com server.url
 supabase/config.toml   config declarativa MINIMA (so auth). `config push` so altera o que esta aqui
 supabase/migrations/20261118112523_visor.sql   schema (ja aplicado no remoto)
 ```
@@ -201,6 +210,37 @@ Medido em 2026-11-18 nesta maquina (Electron/Chromium 156, loopback local, conte
   `<audio>`, saida da sala, anel de quem fala na plateia, na carta da mao e no palco, painel no celular. `npm test` passou.
   Nao verificado: duas maquinas/redes reais, eco com caixas de som (sem fone), microfone fisico, app instalado.
 
+### Controle remoto (1.23.0)
+- So a mesma conta e, por enquanto, so o usuario `yago` (`REMOTE_USERS` em remote.js + RLS no topico). Pagina `#/remoto`
+  (botao "Remoto" ao lado de Clipes no deck). No PC (desktop): "Este PC" -> "Permitir controle" (`visor.remoteHost`).
+- Sinal: canal Realtime privado `remote:<uid>`, broadcast `rc` {from,to,type,hostId}; presenca so do host (nome do PC,
+  telas). Migracao `20261208120000_remote_control.sql` (funcao `private.remote_topic_allowed()`, politicas em realtime.messages).
+- Pareamento: cada aparelho tem um token em localStorage; o PC guarda o SHA-256. Aparelho novo = dialogo no PC com codigo de
+  4 digitos igual nas duas telas. "Este PC" lista os aparelhos confiaveis (remover).
+- Midia: WebRTC 1->1, captura `chromeMediaSource: desktop` 1080p60, H264, `contentHint=detail`; a qualidade ajusta
+  escala/bitrate/fps ao vivo. Audio do PC opcional (AppAudioMixer exclude do proprio Visor). Dois DataChannels:
+  `ctl` (confiavel) e `move` (sem ordem, sem retransmissao). Heartbeat; 12 s sem sinal encerra.
+- Entrada: `remote.cjs` valida (VKs em lista branca, coordenadas normalizadas -> retangulo fisico da tela com
+  `dipToScreenRect`) e escreve no stdin do `visor-input.exe` (pos, rel, btn, wheel, key, text Unicode, lock). Ao sair solta
+  teclas/botoes presos. Notificacao do Windows ao conectar e pilula "sendo controlado" com botao de encerrar.
+- Celular: touchpad (aceleracao), toque = clique, toque duplo e segurar = arrastar, segurar ou 2 dedos = botao direito,
+  pinca = zoom (segue o cursor), 2 dedos = rolagem, 3 dedos = mostrar/esconder controles; modo toque direto. Teclado do
+  sistema (textarea oculta com sentinela), faixa Ctrl/Alt/Shift/Win fixaveis, Esc, Tab, setas, Del; paineis atalhos (20),
+  midia, area de transferencia (PC <-> aqui), ajustes (qualidade, tela, som, velocidade, bloquear PC, tela cheia).
+  Computador como cliente: mouse e teclado diretos. HUD com MB gastos, Mb/s e ms. Voltar do Android fecha o painel e depois a sessao.
+- Qualidades e dados moveis (teto; tela parada gasta bem menos): Dados 540p20 0,8 Mbps ~0,4 GB/h; Equilibrado 720p30
+  2,5 Mbps ~1,2 GB/h; Wi-Fi 1080p60 10 Mbps ~4,8 GB/h. Rede celular/economia de dados escolhe Dados.
+- Limites: UAC, tela de bloqueio e janelas de administrador nao recebem entrada (UIPI). Sem TURN.
+
+### Android
+- `npm run dist:android` = vite build + `cap sync android` + `gradlew assembleRelease` (JDK 21 Adoptium, SDK em
+  LOCALAPPDATA/Android/Sdk) -> `release/Visor-<versao>.apk`. versionCode = major*10000 + minor*100 + patch.
+- Assinatura: `~/.visor-android/visor-release.jks` + `keystore.properties` (fora do repo; NAO perder: atualizacoes do APK
+  exigem a mesma chave; SHA-256 a1eec512...491de167).
+- Capacitor 8 (o 9 exige Node 24). Ponte `VisorNative.keepAwake/immersive`; voltar chama `window.__visorBack`.
+- QA no emulador: AVD `visor_qa`; para apontar o WebView ao Vite, build debug temporario com `server.url` e `adb reverse`
+  (restaurar o config depois).
+
 ### TURN
 Sem TURN, NAT simetrico/CGNAT pode nao conectar. Para ativar (Cloudflare Realtime TURN):
 ```
@@ -276,6 +316,13 @@ npx vercel deploy --prod --yes   # opcional: push em main ja publica
 - Envs: `.env.local` (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VERCEL_OIDC_TOKEN). Nao commitar.
 
 ## Estado atual
+
+1.23.0 — controle remoto do proprio PC e app Android (2026-12-08). Ver "Controle remoto" e "Android".
+- QA: Chrome headless em modo celular contra o PC simulado (pareamento com codigo, touchpad, cliques, rolagem, pinca,
+  texto pelo IME, area de transferencia, qualidade Dados = 960x540 20 fps 800 kbps, troca de tela, paisagem); Electron dev
+  com entrada real (posicao exata nos dois monitores, inclusive 125%, movimento relativo, confianca lembrada); emulador
+  Android com o APK release (abre o login) e build debug (toque real, teclado, voltar). `npm test` passou.
+- Nao verificado: login real como yago com a RLS aplicada, celular fisico, duas redes, audio do PC, app instalado.
 
 1.22.0 — voz na call (2026-12-07): microfone opcional, secundario, sempre desligado ao entrar. Ver "Voz" em Transmissao.
 

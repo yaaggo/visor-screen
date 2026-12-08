@@ -1,0 +1,142 @@
+/* Controle remoto (RemotePage.jsx): lista de PCs, sessao em tela cheia, aprovacao no PC */
+.remote-hub { position:relative; overflow:hidden; display:block; isolation:isolate;
+  background:radial-gradient(ellipse 80% 60% at 50% 0%, #161616, var(--bg) 70%) }
+.rc-bar { justify-content:flex-start }
+.rc-tools { display:flex; align-items:center; gap:6px; -webkit-app-region:no-drag }
+.rc-title { display:flex; align-items:center; gap:8px; padding:0 8px; font-size:16px; font-weight:650; letter-spacing:-.03em }
+.rc-icon { display:grid; place-items:center; width:32px; height:32px; border-radius:10px; color:var(--muted); transition:background .15s, color .15s }
+.rc-icon:hover { background:var(--hover); color:var(--text) }
+
+.rc-body { position:absolute; inset:calc(56px + env(safe-area-inset-top)) 0 0; overflow-y:auto; padding:18px 20px calc(28px + env(safe-area-inset-bottom));
+  display:flex; flex-direction:column; align-items:center; gap:22px; scrollbar-width:thin }
+.rc-group { width:min(100%, 520px); display:flex; flex-direction:column; gap:10px; animation:rise var(--t-med) var(--spring) both }
+.rc-group:nth-child(2) { animation-delay:50ms }
+.rc-group:nth-child(3) { animation-delay:100ms }
+.rc-label { font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--faint); padding-left:4px }
+.rc-denied { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:13px }
+
+.rc-hosts { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px }
+.rc-hosts li { animation:rise var(--t-med) var(--spring) both; animation-delay:calc(var(--i) * 40ms) }
+.rc-host, .rc-row { width:100%; display:flex; align-items:center; gap:14px; padding:14px; border-radius:var(--r-lg);
+  background:var(--surface); border:1px solid var(--line); text-align:left; transition:background .15s, border-color .15s, scale var(--t-fast) var(--spring) }
+.rc-host:not(:disabled):hover { background:var(--raised); border-color:var(--line-strong) }
+.rc-host:not(:disabled):active { scale:.98 }
+.rc-host:disabled { opacity:.45 }
+.rc-host-icon { display:grid; place-items:center; width:44px; height:44px; flex:none; border-radius:13px; background:var(--raised); border:1px solid var(--line-strong); color:var(--text) }
+.rc-host-text { display:flex; flex-direction:column; gap:2px; flex:1; min-width:0 }
+.rc-host-text b { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.rc-host-text small { color:var(--muted); font-size:12px }
+.rc-host-go { display:grid; place-items:center; width:34px; height:34px; border-radius:50%; background:var(--white); color:var(--ink); flex:none;
+  transition:translate var(--t-med) var(--spring) }
+.rc-host:not(:disabled):hover .rc-host-go { translate:3px 0 }
+.rc-empty { display:flex; flex-direction:column; align-items:center; gap:10px; padding:28px; border-radius:var(--r-lg); border:1px dashed var(--line-strong); color:var(--faint) }
+.rc-estimate { align-self:flex-start; display:flex; align-items:center; gap:6px; color:var(--muted); font-size:11px; padding-left:4px }
+.rc-group .segmented { align-self:flex-start }
+
+.rc-switch { position:relative; width:38px; height:22px; flex:none; border-radius:999px; background:var(--line-strong); transition:background var(--t-fast) }
+.rc-switch i { position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:var(--muted);
+  transition:translate var(--t-med) var(--spring), background var(--t-fast) }
+.rc-switch.is-on { background:var(--white) }
+.rc-switch.is-on i { translate:16px 0; background:var(--ink) }
+.rc-switch:disabled { opacity:.4 }
+.rc-devices { list-style:none; margin:0; padding:4px 6px; display:flex; flex-direction:column; gap:2px }
+.rc-devices li { display:flex; align-items:center; gap:10px; padding:6px 8px; border-radius:10px; color:var(--muted); font-size:13px }
+.rc-devices li span { flex:1; color:var(--text) }
+.rc-devices li:hover { background:var(--surface) }
+
+/* Conectando / aprovacao (os dois lados mostram o mesmo codigo) */
+.rc-ask { position:fixed; inset:0; z-index:90; display:grid; place-items:center; background:#000a; backdrop-filter:blur(6px); animation:rc-fade var(--t-fast) ease both }
+.rc-ask-card { display:flex; flex-direction:column; align-items:center; gap:12px; min-width:240px; padding:26px 24px 18px; border-radius:var(--r-xl);
+  background:var(--raised); border:1px solid var(--line-strong); box-shadow:0 30px 80px #000c; animation:rise var(--t-med) var(--spring) both }
+.rc-ask-card > span { font-weight:600 }
+.rc-code { font-size:34px; font-weight:650; letter-spacing:.32em; padding-left:.32em; color:var(--white) }
+.rc-ask-row { display:flex; gap:8px }
+.rc-ask-close { margin-top:4px; padding:9px 18px; border-radius:999px; background:var(--hover); color:var(--text); font-weight:550; transition:background .15s, scale var(--t-fast) var(--spring) }
+.rc-ask-close:hover { background:var(--line-strong) }
+.rc-ask-close:active { scale:.95 }
+.rc-primary { background:var(--white) !important; color:var(--ink) !important }
+.rc-spin { animation:rc-spin 1s linear infinite }
+@keyframes rc-spin { to { rotate:360deg } }
+@keyframes rc-fade { from { opacity:0 } }
+
+/* Aviso no PC enquanto e controlado */
+.rc-live-pill { position:fixed; left:0; right:0; margin-inline:auto; width:max-content; bottom:18px; z-index:80; display:flex; align-items:center; gap:8px; padding:6px 6px 6px 12px;
+  border-radius:999px; background:var(--white); color:var(--ink); font-size:12px; font-weight:600; box-shadow:0 12px 40px #000a; animation:rise var(--t-med) var(--spring) both }
+.rc-open .rc-live-pill { bottom:auto; top:calc(10px + env(safe-area-inset-top)); z-index:95 }
+.rc-live-pill button { display:grid; place-items:center; width:24px; height:24px; border-radius:50%; background:#0001 }
+.rc-live-pill button:hover { background:#0002 }
+.rc-dot { width:7px; height:7px; border-radius:50%; background:var(--ink); animation:rc-pulse 1.6s ease-in-out infinite }
+@keyframes rc-pulse { 50% { opacity:.25 } }
+
+/* ---------------- sessao ---------------- */
+body.rc-open { overscroll-behavior:none }
+.rc-session { position:fixed; inset:0; z-index:70; background:#000; overflow:hidden; touch-action:none; animation:rc-fade var(--t-med) ease both;
+  --pad:env(safe-area-inset-bottom) }
+.rc-stage { position:absolute; inset:0; overflow:hidden; touch-action:none; outline:none; cursor:default }
+.rc-stage.mode-mouse { cursor:none }
+.rc-view { position:absolute; inset:0; transform-origin:0 0; will-change:transform }
+.rc-view video { width:100%; height:100%; object-fit:contain; display:block; pointer-events:none }
+.rc-wait { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:var(--muted) }
+
+/* Textarea fora da tela: recebe o teclado virtual (IME) e repassa como texto */
+.rc-kbd { position:fixed; left:0; bottom:0; width:1px; height:1px; opacity:0; border:0; padding:0; resize:none; font-size:16px; pointer-events:none }
+
+.rc-hud { position:absolute; top:calc(10px + env(safe-area-inset-top)); left:calc(10px + env(safe-area-inset-left)); right:calc(10px + env(safe-area-inset-right));
+  display:flex; justify-content:space-between; align-items:center; pointer-events:none; transition:opacity var(--t-med) }
+.rc-hud > * { pointer-events:auto }
+.rc-stat { display:flex; align-items:center; gap:7px; padding:5px 10px; border-radius:999px; background:#000a; border:1px solid #ffffff1a; color:#cfcfcf; font-size:11px;
+  backdrop-filter:blur(8px) }
+.rc-stat i { width:3px; height:3px; border-radius:50%; background:#ffffff55 }
+.rc-chip { display:grid; place-items:center; width:34px; height:34px; border-radius:50%; background:#000a; border:1px solid #ffffff1a; color:#eee; backdrop-filter:blur(8px) }
+
+.rc-toolbar { position:absolute; left:50%; bottom:calc(12px + max(var(--kb), var(--pad))); translate:-50% 0; display:flex; gap:4px; padding:5px;
+  border-radius:999px; background:#0b0b0bd9; border:1px solid #ffffff1f; backdrop-filter:blur(14px); box-shadow:0 16px 40px #000b;
+  transition:opacity var(--t-med), translate var(--t-med) var(--spring), bottom var(--t-fast) }
+.rc-toolbar button { display:grid; place-items:center; width:42px; height:42px; border-radius:50%; color:#d6d6d6; transition:background .15s, color .15s, scale var(--t-fast) var(--spring) }
+.rc-toolbar button:hover { background:#ffffff14; color:#fff }
+.rc-toolbar button:active { scale:.9 }
+.rc-toolbar button.is-on { background:var(--white); color:var(--ink) }
+.rc-toolbar .rc-end { color:#fff; background:#ffffff14 }
+.rc-session.is-bare .rc-toolbar { opacity:0; translate:-50% 30px; pointer-events:none }
+.rc-session.is-bare .rc-hud { opacity:0 }
+.is-fine .rc-toolbar { opacity:.35 }
+.is-fine .rc-toolbar:hover, .is-fine .rc-toolbar:focus-within { opacity:1 }
+
+/* Barra de teclas em cima do teclado virtual (modificadores fixos, setas) */
+.rc-keys { position:absolute; left:0; right:0; bottom:calc(66px + max(var(--kb), var(--pad))); display:flex; gap:4px; padding:0 10px; overflow-x:auto; scrollbar-width:none;
+  justify-content:safe center; animation:rise var(--t-fast) var(--spring) both }
+.rc-keys button { flex:none; min-width:42px; height:36px; padding:0 10px; display:grid; place-items:center; border-radius:10px; background:#141414e6; border:1px solid #ffffff1f;
+  color:#ddd; font-size:12px; font-weight:600; backdrop-filter:blur(10px) }
+.rc-keys button.is-on { background:var(--white); color:var(--ink); border-color:var(--white) }
+.rc-keys button:active { scale:.92 }
+
+.rc-sheet { position:absolute; left:50%; translate:-50% 0; bottom:calc(70px + max(var(--kb), var(--pad))); width:min(calc(100% - 20px), 460px); max-height:min(60vh, 360px);
+  overflow-y:auto; padding:10px; border-radius:22px; background:#0d0d0de6; border:1px solid #ffffff1f; backdrop-filter:blur(16px); box-shadow:0 20px 60px #000c;
+  animation:rc-sheet var(--t-med) var(--spring) both; transform-origin:50% 100%; scrollbar-width:none }
+@keyframes rc-sheet { from { opacity:0; scale:.92; translate:-50% 14px } }
+.rc-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px }
+.rc-grid button, .rc-media button, .rc-more-actions button, .rc-clip button { min-height:42px; padding:6px; border-radius:12px; background:#ffffff0d; color:#e4e4e4; font-size:12px; font-weight:550;
+  display:flex; align-items:center; justify-content:center; gap:6px; transition:background .15s, scale var(--t-fast) var(--spring) }
+.rc-grid button:hover, .rc-media button:hover, .rc-more-actions button:hover, .rc-clip button:hover { background:#ffffff1a }
+.rc-grid button:active, .rc-media button:active, .rc-more-actions button:active, .rc-clip button:active { scale:.93 }
+.rc-media { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px }
+.rc-media .rc-big { background:var(--white); color:var(--ink) }
+.rc-more { display:flex; flex-direction:column; gap:12px; padding:4px }
+.rc-more .segmented { align-self:center }
+.rc-more-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:2px 4px; color:#ddd; font-size:13px }
+.rc-more-row span { display:flex; align-items:center; gap:8px }
+.rc-more-row input[type=range] { width:46%; accent-color:#fafafa }
+.rc-more-actions { display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:6px }
+.rc-clip { display:flex; flex-direction:column; gap:8px }
+.rc-clip textarea { min-height:84px; padding:10px 12px; border-radius:12px; background:#ffffff0a; border:1px solid #ffffff1a; color:var(--text); font:inherit; font-size:16px; resize:vertical; outline:none }
+.rc-clip textarea:focus { border-color:#ffffff40 }
+.rc-clip > div { display:grid; grid-template-columns:1fr 1fr 1.2fr; gap:6px }
+.rc-clip button:disabled { opacity:.4 }
+
+@media (max-height: 460px) {
+  .rc-toolbar button { width:38px; height:38px }
+  .rc-sheet { max-height:calc(100vh - 110px) }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rc-session, .rc-sheet, .rc-ask, .rc-ask-card, .rc-group, .rc-hosts li, .rc-live-pill, .rc-keys { animation:none }
+}
