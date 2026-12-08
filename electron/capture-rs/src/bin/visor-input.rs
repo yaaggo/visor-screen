@@ -8,16 +8,66 @@
 //   text TEXTO       digita o texto (KEYEVENTF_UNICODE), sem quebras de linha
 //   lock             bloqueia o Windows
 //   release          solta tudo o que estiver apertado (fim da sessao)
+//   watch 1|0        liga/desliga o relato do cursor no stdout: "c X Y FORMA" (pixels fisicos), so quando muda.
+//                    O controle desenha o cursor localmente (a captura vai sem ele): bem menos atraso.
 // Tambem solta tudo ao fechar o stdin. Nao injeta na area de trabalho segura (UAC, tela de bloqueio)
 // nem em janelas elevadas: limite do Windows (UIPI) para processos sem privilegio.
 use std::collections::HashSet;
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Write};
 use std::mem::size_of;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
+use windows::core::PCWSTR;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorInfo, LoadCursorW, SetCursorPos, CURSORINFO, CURSOR_SHOWING, IDC_APPSTARTING, IDC_ARROW, IDC_CROSS,
+    IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT,
+};
+
+static WATCH: AtomicBool = AtomicBool::new(false);
+
+// Cursor position and standard shape, ~250 Hz while watching; prints only changes.
+fn watch_cursor() {
+    let ids: [(PCWSTR, &str); 12] = [
+        (IDC_ARROW, "arrow"), (IDC_IBEAM, "text"), (IDC_HAND, "hand"), (IDC_WAIT, "wait"),
+        (IDC_APPSTARTING, "progress"), (IDC_CROSS, "cross"), (IDC_SIZEWE, "ew"), (IDC_SIZENS, "ns"),
+        (IDC_SIZENWSE, "nwse"), (IDC_SIZENESW, "nesw"), (IDC_SIZEALL, "move"), (IDC_NO, "no"),
+    ];
+    let table: Vec<(usize, &str)> = ids
+        .iter()
+        .filter_map(|(id, name)| unsafe { LoadCursorW(None, *id) }.ok().map(|h| (h.0 as usize, *name)))
+        .collect();
+    let mut last = (i32::MIN, i32::MIN, "");
+    loop {
+        if !WATCH.load(Ordering::Relaxed) {
+            last = (i32::MIN, i32::MIN, "");
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        let mut info = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+        if unsafe { GetCursorInfo(&mut info) }.is_ok() {
+            let shape = if info.flags.0 & CURSOR_SHOWING.0 == 0 {
+                "none"
+            } else {
+                let h = info.hCursor.0 as usize;
+                table.iter().find(|(x, _)| *x == h).map(|(_, n)| *n).unwrap_or("arrow")
+            };
+            let now = (info.ptScreenPos.x, info.ptScreenPos.y, shape);
+            if now != last {
+                last = now;
+                let mut out = io::stdout().lock();
+                if writeln!(out, "c {} {} {}", now.0, now.1, now.2).and_then(|_| out.flush()).is_err() {
+                    return;
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(4));
+    }
+}
 
 struct State {
     keys: HashSet<u16>,
@@ -131,6 +181,7 @@ fn main() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let mut state = State { keys: HashSet::new(), buttons: HashSet::new() };
+    thread::spawn(watch_cursor);
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -177,6 +228,7 @@ fn main() {
                 let _ = LockWorkStation();
             },
             "release" => release(&mut state),
+            "watch" => WATCH.store(rest.trim() == "1", Ordering::Relaxed),
             _ => {}
         }
     }

@@ -52,6 +52,7 @@ function rasterize(text, width, height) {
 // percentis 5 e 95 e um quadrado arredondado como contorno. Fora do contorno = -1 (a textura continua).
 // Custa um drawImage e um getImageData de poucas centenas de pixels; o resultado fica em cache por URL e tamanho.
 const photoCache = new Map()
+const atlases = new Map()
 // cosmic: corpo celeste em fundo preto (capa sem foto): sem contorno e sem esticar o contraste; o que e quase
 // preto vira -2 (a textura do campo continua intacta em volta do corpo).
 export function photoMask(url, width, height, { cosmic = false } = {}) {
@@ -132,7 +133,11 @@ export function createAsciiField(canvas, { reduced = false, light = false } = {}
   const stats = { frames: 0, ms: 0, drawMs: 0, cells: 0 }
 
   function buildAtlas() {
+    // O atlas so depende do dpr: um por dpr, compartilhado entre os campos (deck, tabuleiro, sala, clipes).
+    atlas = atlases.get(dpr)
+    if (atlas) return
     atlas = document.createElement('canvas')
+    atlases.set(dpr, atlas)
     const aw = Math.round(CW * dpr), ah = Math.round(CH * dpr)
     atlas.width = aw * G; atlas.height = ah * LEVELS
     const g = atlas.getContext('2d')
@@ -146,12 +151,15 @@ export function createAsciiField(canvas, { reduced = false, light = false } = {}
   function resize() {
     const r = canvas.getBoundingClientRect()
     rect = r
-    dpr = Math.min(1.5, devicePixelRatio || 1)
+    const d = Math.min(1.5, devicePixelRatio || 1)
+    // Mesmo tamanho (a primeira chamada do ResizeObserver repete a do inicio): nada a realocar.
+    if (values && r.width === w && r.height === h && d === dpr) return
+    dpr = d
     w = r.width; h = r.height
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr)
     cols = Math.ceil(w / CW); rows = Math.ceil(h / CH)
     values = new Float32Array(cols * rows); base = new Float32Array(cols * rows); lastBase = -1e9; offX = new Float32Array(cols * rows); offY = new Float32Array(cols * rows); scr = new Uint8Array(cols * rows)
-    layer = document.createElement('canvas'); layer.width = canvas.width; layer.height = canvas.height; lctx = layer.getContext('2d'); baseDirty = true
+    layer ??= document.createElement('canvas'); layer.width = canvas.width; layer.height = canvas.height; lctx ??= layer.getContext('2d'); baseDirty = true
     baseCode = new Uint16Array(cols * rows)
     buildAtlas()
     if (glyph) glyph = Object.assign(place(glyph.spec), { key: glyph.key, amt: glyph.amt })

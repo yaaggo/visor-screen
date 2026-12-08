@@ -7,15 +7,32 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase.js'
 import { desktop } from '../lib/env.js'
-import { QUALITIES, RemoteClient, VK, codeToVk, defaultQuality, estimateMBh, quality } from '../lib/remote.js'
+import { QUALITIES, RemoteClient, VK, codeToVk, defaultQuality, estimateMBh, quality, renderLowLatency } from '../lib/remote.js'
 import { Segmented } from './ui.jsx'
-import './remote.css'
 
 // Controle remoto do proprio PC (mesma conta). Lista os PCs com o Visor aberto e "Permitir" ligado;
 // a sessao ocupa a tela toda: touchpad ou toque direto, pinça para zoom, teclado, atalhos, midia e area de transferencia.
 const fmtMB = (b) => (b >= 1e9 ? (b / 1e9).toFixed(2).replace('.', ',') + ' GB' : (b / 1e6).toFixed(b >= 1e8 ? 0 : 1).replace('.', ',') + ' MB')
 const fmtMbps = (m) => (m >= 10 ? Math.round(m) : m.toFixed(1).replace('.', ',')) + ' Mb/s'
 const fmtGB = (mb) => (mb >= 1000 ? (mb / 1000).toFixed(1).replace('.', ',') + ' GB/h' : mb + ' MB/h')
+
+// Cursor do PC desenhado aqui (a captura vai sem ele): segue o dedo na hora, sem esperar o video.
+// [svg, ponta x, ponta y] em uma caixa de 24 px; branco com contorno preto, como no Windows.
+const ARROW = 'M3 2v17l4.6-4.4 3 6.6 2.8-1.3-3-6.4H17z'
+const CURSORS = {
+  arrow: [ARROW, 3, 2],
+  text: ['M8 3h2.5c.6 0 1 .2 1.5.6.5-.4.9-.6 1.5-.6H16v2h-2v14h2v2h-2.5c-.6 0-1-.2-1.5-.6-.5.4-.9.6-1.5.6H8v-2h2V5H8z', 12, 12],
+  hand: ['M9 3.5a1.5 1.5 0 0 1 3 0V10l.4-.1V8a1.5 1.5 0 0 1 3 0v2.3l.3-.1a1.5 1.5 0 0 1 3 .3V16c0 3-2 5.5-5.5 5.5h-1.5c-2 0-3.3-.8-4.4-2.3L4 14.6c-.6-.9-.3-2 .6-2.4.8-.4 1.6-.1 2.2.6L9 15z', 10, 2],
+  cross: ['M11 2h2v9h9v2h-9v9h-2v-9H2v-2h9z', 12, 12],
+  ew: ['M2 12l5-5v3.5h10V7l5 5-5 5v-3.5H7V17z', 12, 12],
+  ns: ['M12 2l5 5h-3.5v10H17l-5 5-5-5h3.5V7H7z', 12, 12],
+  nwse: ['M4 4h7l-2.6 2.6 9.2 9.2L20.2 13.2V20h-7l2.6-2.6-9.2-9.2L4 10.8z', 12, 12],
+  nesw: ['M20 4v7l-2.6-2.6-9.2 9.2 2.6 2.6H4v-7l2.6 2.6 9.2-9.2L13.2 4z', 12, 12],
+  move: ['M12 1l4 4h-3v6h6V8l4 4-4 4v-3h-6v6h3l-4 4-4-4h3v-6H5v3l-4-4 4-4v3h6V5H8z', 12, 12],
+  no: ['M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm-4.7 3.1 10.6 10.6A6.5 6.5 0 0 0 7.3 6.1zM6.1 7.3a6.5 6.5 0 0 0 10.6 10.6z', 12, 12],
+}
+CURSORS.wait = CURSORS.progress = CURSORS.arrow
+const CSS_CURSOR = { arrow: 'default', text: 'text', hand: 'pointer', wait: 'wait', progress: 'progress', cross: 'crosshair', ew: 'ew-resize', ns: 'ns-resize', nwse: 'nwse-resize', nesw: 'nesw-resize', move: 'move', no: 'not-allowed', none: 'none' }
 
 function Switch({ on, label, onChange, disabled }) {
   return <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled}
@@ -122,6 +139,11 @@ function RemoteSession({ client, c }) {
   const stage = useRef(null)
   const view = useRef(null)
   const video = useRef(null)
+  const canvas = useRef(null)
+  const curEl = useRef(null)
+  const curPath = useRef(null)
+  const dims = useRef(null) // tamanho do quadro quando desenhado no canvas
+  const pc = useRef({ x: 0.5, y: 0.5, k: 'arrow', local: 0 }) // cursor previsto (normalizado)
   const kbd = useRef(null)
   const tf = useRef({ s: 1, x: 0, y: 0 })
   const fineDevice = desktop || matchMedia('(pointer: fine)').matches
@@ -137,6 +159,14 @@ function RemoteSession({ client, c }) {
   const live = c.state === 'live' && c.stream
 
   useEffect(() => { if (video.current && c.stream && video.current.srcObject !== c.stream) video.current.srcObject = c.stream }, [c.stream])
+  // Video no canvas de baixa latencia; o <video> fica so para o som (ou como reserva sem MediaStreamTrackProcessor).
+  const [onCanvas, setOnCanvas] = useState(false)
+  useEffect(() => {
+    if (!c.stream || !canvas.current) return
+    const stop = renderLowLatency(c.stream, canvas.current, (w, h) => { dims.current = { w, h }; placeCursor() })
+    setOnCanvas(!!stop)
+    return () => { stop?.(); dims.current = null }
+  }, [c.stream]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!fineDevice) localStorage.setItem('visor.remoteMode', mode) }, [mode, fineDevice])
   useEffect(() => { if (c.clip) setClipText(c.clip.text) }, [c.clip])
 
@@ -194,7 +224,7 @@ function RemoteSession({ client, c }) {
   const geo = () => {
     const el = stage.current, v = video.current
     const W = el.clientWidth, H = el.clientHeight
-    const vw = v?.videoWidth || 16, vh = v?.videoHeight || 9
+    const vw = dims.current?.w || v?.videoWidth || 16, vh = dims.current?.h || v?.videoHeight || 9
     const f = Math.min(W / vw, H / vh)
     return { W, H, dw: vw * f, dh: vh * f, ox: (W - vw * f) / 2, oy: (H - vh * f) / 2 }
   }
@@ -209,23 +239,62 @@ function RemoteSession({ client, c }) {
     const x = Math.min(0, Math.max(g.W - g.W * s, next.x)), y = Math.min(0, Math.max(g.H - g.H * s, next.y))
     tf.current = { s, x, y }
     if (view.current) view.current.style.transform = `translate(${x}px,${y}px) scale(${s})`
+    placeCursor()
     const z = s > 1.02
     setZoomed((p) => (p === z ? p : z))
   }
   const resetZoom = () => apply({ s: 1, x: 0, y: 0 })
 
-  // Com zoom, a vista acompanha o cursor do PC (margem de 18%).
-  useEffect(() => client.onCursor((cur) => {
-    const t = tf.current
-    if (t.s <= 1.02 || !stage.current) return
+  // ---- cursor: desenhado aqui com a posicao prevista (o que o dedo mandou) e corrigido pelo PC quando o dedo para.
+  // Com zoom, a vista acompanha o cursor (margem de 18%).
+  const infoRef = useRef(c.info)
+  infoRef.current = c.info
+  const overlay = () => infoRef.current?.cursor === 'overlay'
+  const placeCursor = (follow = false) => {
+    const el = curEl.current, p = pc.current
+    if (!el || !stage.current) return
+    const show = overlay() && modeRef.current !== 'mouse' && p.k !== 'none' && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1
+    if (!show) { el.style.opacity = '0'; return }
     const g = geo()
-    const px = t.x + t.s * (g.ox + cur.x * g.dw), py = t.y + t.s * (g.oy + cur.y * g.dh)
-    const mx = g.W * 0.18, my = g.H * 0.18
-    let { x, y } = t
-    if (px < mx) x += mx - px; else if (px > g.W - mx) x -= px - (g.W - mx)
-    if (py < my) y += my - py; else if (py > g.H - my) y -= py - (g.H - my)
-    if (x !== t.x || y !== t.y) apply({ s: t.s, x, y })
-  }), [client])
+    let t = tf.current
+    if (follow && t.s > 1.02) {
+      const px = t.x + t.s * (g.ox + p.x * g.dw), py = t.y + t.s * (g.oy + p.y * g.dh)
+      const mx = g.W * 0.18, my = g.H * 0.18
+      let { x, y } = t
+      if (px < mx) x += mx - px; else if (px > g.W - mx) x -= px - (g.W - mx)
+      if (py < my) y += my - py; else if (py > g.H - my) y -= py - (g.H - my)
+      if (x !== t.x || y !== t.y) { apply({ s: t.s, x, y }); t = tf.current }
+    }
+    const [d, hx, hy] = CURSORS[p.k] ?? CURSORS.arrow
+    if (curPath.current.getAttribute('d') !== d) curPath.current.setAttribute('d', d)
+    const sx = t.x + t.s * (g.ox + p.x * g.dw) - hx, sy = t.y + t.s * (g.oy + p.y * g.dh) - hy
+    el.style.opacity = '1'
+    el.style.transform = `translate3d(${sx}px,${sy}px,0)`
+  }
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  useEffect(() => client.onCursor((cur) => {
+    const p = pc.current
+    p.k = cur.k ?? p.k
+    // Enquanto o dedo move, a previsao manda (a posicao do PC chega atrasada e puxaria o cursor para tras).
+    if (performance.now() - p.local > 160) { p.x = cur.x; p.y = cur.y }
+    if (modeRef.current === 'mouse' && overlay() && stage.current) stage.current.style.cursor = CSS_CURSOR[p.k] ?? 'default'
+    placeCursor(true)
+  }), [client, c.info?.cursor]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (stage.current) stage.current.style.cursor = mode === 'mouse' && overlay() ? (CSS_CURSOR[pc.current.k] ?? 'default') : ''; placeCursor() }, [mode, c.info?.cursor]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Move o cursor previsto e devolve a posicao normalizada para mandar ao PC.
+  const predict = (x, y) => {
+    const p = pc.current
+    p.x = Math.max(0, Math.min(1, x)); p.y = Math.max(0, Math.min(1, y)); p.local = performance.now()
+    placeCursor(true)
+    return { x: p.x, y: p.y }
+  }
+  // Pixels do PC na tela atual (para converter o movimento do touchpad).
+  const screenPx = () => {
+    const info = infoRef.current
+    const sc = (info?.screens ?? []).find((x) => x.sourceId === info?.screen)
+    return { w: sc?.width || dims.current?.w || 1920, h: sc?.height || dims.current?.h || 1080 }
+  }
 
   // ---- envio
   const ctl = (m) => client.sendCtl(m)
@@ -253,9 +322,17 @@ function RemoteSession({ client, c }) {
     let acc = { x: 0, y: 0, w: 0 }, raf = 0, pendingPos = null
     const flush = () => {
       raf = 0
-      if (acc.x || acc.y) { const dx = Math.trunc(acc.x), dy = Math.trunc(acc.y); if (dx || dy) { move({ t: 'rel', dx, dy }); acc.x -= dx; acc.y -= dy } }
+      if (acc.x || acc.y) {
+        if (overlay()) {
+          // Posicao absoluta a partir do cursor previsto: o cursor desenhado aqui ja esta onde o PC vai ficar.
+          const sp = screenPx(), p = pc.current
+          const n = predict(p.x + acc.x / sp.w, p.y + acc.y / sp.h)
+          acc.x = 0; acc.y = 0
+          move({ t: 'pos', x: n.x, y: n.y })
+        } else { const dx = Math.trunc(acc.x), dy = Math.trunc(acc.y); if (dx || dy) { move({ t: 'rel', dx, dy }); acc.x -= dx; acc.y -= dy } }
+      }
       if (Math.abs(acc.w) >= 1) { const w = Math.trunc(acc.w); ctl({ t: 'wheel', dy: w, dx: 0 }); acc.w -= w }
-      if (pendingPos) { move({ t: 'pos', x: pendingPos.x, y: pendingPos.y }); pendingPos = null }
+      if (pendingPos) { if (modeRef.current === 'touch') predict(pendingPos.x, pendingPos.y); move({ t: 'pos', x: pendingPos.x, y: pendingPos.y }); pendingPos = null }
     }
     const schedule = () => { if (!raf) raf = requestAnimationFrame(flush) }
     const sensitivity = () => Number(localStorage.getItem('visor.remoteSpeed') || 1.6)
@@ -314,7 +391,7 @@ function RemoteSession({ client, c }) {
         if (!g.moved) {
           g.moved = true
           clearTimeout(g.long)
-          if (mode === 'touch') { ctl({ t: 'pos', x: g.n.x, y: g.n.y }); ctl({ t: 'btn', b: 0, d: 1 }); g.dragging = true }
+          if (mode === 'touch') { predict(g.n.x, g.n.y); ctl({ t: 'pos', x: g.n.x, y: g.n.y }); ctl({ t: 'btn', b: 0, d: 1 }); g.dragging = true }
           else if (g.armed) { ctl({ t: 'btn', b: 0, d: 1 }); g.dragging = true; navigator.vibrate?.(10) }
         }
         if (mode === 'touch') { pendingPos = toNorm(e.clientX, e.clientY); schedule() }
@@ -374,7 +451,7 @@ function RemoteSession({ client, c }) {
       if (g.kind === 'one') {
         if (g.dragging) ctl({ t: 'btn', b: 0, d: 0 })
         else if (!g.moved && quick) {
-          if (mode === 'touch') ctl({ t: 'click', b: 0, x: g.n.x, y: g.n.y }); else ctl({ t: 'click', b: 0 })
+          if (mode === 'touch') { predict(g.n.x, g.n.y); ctl({ t: 'click', b: 0, x: g.n.x, y: g.n.y }) } else ctl({ t: 'click', b: 0 })
           lastTap = now; lastTapPos = { x: g.x, y: g.y }
         }
       } else if (g.kind === 'two' && !g.moved && now - g.t0 < 320) {
@@ -466,7 +543,11 @@ function RemoteSession({ client, c }) {
 
   return <div className={'rc-session' + (chrome ? '' : ' is-bare') + (fine ? ' is-fine' : '')} style={{ '--kb': kb + 'px' }}>
     <div ref={stage} className={'rc-stage mode-' + mode} tabIndex={-1} aria-label="Tela do PC">
-      <div ref={view} className="rc-view"><video ref={video} autoPlay playsInline muted={!c.info?.audio}/></div>
+      <div ref={view} className={'rc-view' + (onCanvas ? ' on-canvas' : '')}>
+        <canvas ref={canvas}/>
+        <video ref={video} autoPlay playsInline muted={!c.info?.audio}/>
+      </div>
+      <svg ref={curEl} className="rc-cursor" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path ref={curPath} d={ARROW}/></svg>
       {!live && <div className="rc-wait"><Loader2 className="rc-spin" size={22}/><span>{c.target?.name}</span></div>}
     </div>
 

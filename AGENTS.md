@@ -1,7 +1,7 @@
 # AGENTS.md — Visor (gta-screen)
 
 Guia de continuidade para agentes (Codex, Claude Code). Leia isto inteiro antes de mexer no projeto.
-Ultima atualizacao: 2026-12-08, versao 1.23.0 (controle remoto do proprio PC + app Android).
+Ultima atualizacao: 2026-12-08, versao 1.24.0 (controle remoto mais fluido + inicializacao mais leve).
 Ao terminar uma sessao de trabalho, atualize a secao "Estado atual".
 
 ## O que e
@@ -228,8 +228,17 @@ Medido em 2026-11-18 nesta maquina (Electron/Chromium 156, loopback local, conte
   sistema (textarea oculta com sentinela), faixa Ctrl/Alt/Shift/Win fixaveis, Esc, Tab, setas, Del; paineis atalhos (20),
   midia, area de transferencia (PC <-> aqui), ajustes (qualidade, tela, som, velocidade, bloquear PC, tela cheia).
   Computador como cliente: mouse e teclado diretos. HUD com MB gastos, Mb/s e ms. Voltar do Android fecha o painel e depois a sessao.
-- Qualidades e dados moveis (teto; tela parada gasta bem menos): Dados 540p20 0,8 Mbps ~0,4 GB/h; Equilibrado 720p30
-  2,5 Mbps ~1,2 GB/h; Wi-Fi 1080p60 10 Mbps ~4,8 GB/h. Rede celular/economia de dados escolhe Dados.
+- Fluidez (1.24.0, inspirado no AnyDesk: captura nativa, cursor separado, render de baixa latencia):
+  captura pelo motor Rust/WGC (`captureNative`, flag `nocursor` = `SetIsCursorCaptureEnabled(false)`), reserva getUserMedia.
+  O cursor nao vai no video: `visor-input.exe watch 1` le `GetCursorInfo` a cada 4 ms e imprime `c x y forma`; remote.cjs
+  normaliza para a tela e manda pelo DataChannel `move` ({t:'cur'}). O cliente desenha o cursor (SVG por forma) e, no
+  touchpad, preve a posicao localmente e manda `pos` absoluto (adota a do PC 160 ms apos o ultimo gesto). Video desenhado
+  num canvas `desynchronized` via MediaStreamTrackProcessor (maxBufferSize 1); `<video>` invisivel so para o audio.
+  playoutDelayHint/jitterBufferTarget 0, `maintain-resolution`, H264 so se a decodificacao for de hardware (mediaCapabilities).
+  Medido no lab (mesmo processo, inflado): imagem 94-107 ms contra 111-134 ms antes; piso de captura 45 ms (Rust) contra 87
+  (Chromium), 59 fps contra 30-42. Cursor percebido ~1 quadro.
+- Qualidades e dados moveis (teto; tela parada gasta bem menos): Dados 720p30 1,2 Mbps ~0,57 GB/h; Equilibrado 1080p60
+  5 Mbps ~2,4 GB/h; Wi-Fi 1080p60 15 Mbps ~7,2 GB/h. Rede celular/economia de dados escolhe Dados.
 - Limites: UAC, tela de bloqueio e janelas de administrador nao recebem entrada (UIPI). Sem TURN.
 
 ### Android
@@ -316,6 +325,22 @@ npx vercel deploy --prod --yes   # opcional: push em main ja publica
 - Envs: `.env.local` (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VERCEL_OIDC_TOKEN). Nao commitar.
 
 ## Estado atual
+
+1.24.0 — controle remoto mais fluido e inicializacao mais leve (2026-12-08):
+- Controle remoto: ver "Fluidez (1.24.0)" em Controle remoto. Verificado: lab de celular (gestos, cursor sobreposto) e
+  Electron dev com o caminho nativo real (captura sem cursor, fluxo do cursor). Nao verificado: celular fisico, duas redes.
+- Inicializacao (pedido: app "travado" no celular ate ficar fluido; sem mudar funcionamento nem visual):
+  ServerBoard, ScreenChannel, ClipsPage, RemotePage e o RemoteHost (import dinamico) sairam do primeiro carregamento
+  (`lazyPart` em src/lib/lazyPart.js: o tipo fica fixo por instancia, entao nada remonta; pre-carregados em idle logo
+  depois do deck). O CSS dessas partes fica todo em `partStyles.js`, importado so pelo Shell e pelos labs: com o CSS
+  importado dentro dos componentes sob demanda o empacotador reordenava os arquivos (cascata diferente). Conferido: CSS
+  final identico byte a byte ao da 1.23.0. `remoteAllowed` foi para `remoteUsers.js`.
+  Campo ASCII: a primeira chamada do ResizeObserver nao realoca mais nada (repetia o resize inicial), atlas de glifos em
+  cache por dpr (compartilhado entre campos), camada reaproveitada. Deck: fotos/capas pre-carregadas uma por vez em idle
+  (antes um callback de ~300 ms decodificava todos os SVG de uma vez).
+  Medido (build de producao, Pixel emulado, CPU 4x, usuario ja logado no deck; scratchpad perf.mjs): tarefas longas nos
+  primeiros 3 s 1640-1690 ms -> 1000-1250 ms; pior quadro entre 3 e 10 s 311-1345 ms -> 8-100 ms; Shell agora 75 KB
+  minificado (ScreenChannel 118 KB e controle remoto 51 KB em arquivos proprios). Resta: layout inicial (~250 ms a 4x, fontes) e react-dom + supabase no index. `npm test` passou.
 
 1.23.0 — controle remoto do proprio PC e app Android (2026-12-08). Ver "Controle remoto" e "Android".
 - QA: Chrome headless em modo celular contra o PC simulado (pareamento com codigo, touchpad, cliques, rolagem, pinca,

@@ -1,3 +1,4 @@
+import './partStyles.js'
 import { useEffect, useRef, useState } from 'react'
 import { RemoteHost, createLocalBuses } from '../lib/remote.js'
 import RemotePage, { RemoteHostOverlay } from './RemotePage.jsx'
@@ -33,11 +34,12 @@ function fakeDesktop() {
       .forEach((l, i) => g.fillText(l, 818, 120 + i * 26))
     // movimento constante (para o encoder mandar quadros)
     g.fillStyle = '#ffffff30'; g.fillRect(120 + (frame * 4) % 1040, 600, 80, 8)
-    // cursor
-    g.fillStyle = st.down.size ? '#fff' : '#ffffffd0'
-    g.beginPath(); g.moveTo(st.x, st.y); g.lineTo(st.x + 14, st.y + 20); g.lineTo(st.x + 5, st.y + 18); g.lineTo(st.x, st.y + 26); g.closePath(); g.fill()
-    g.strokeStyle = '#000'; g.stroke()
+    // Como a captura nativa: o video vai sem cursor; a posicao e a forma saem por onCursor.
+    const k = st.x >= 120 && st.x <= 740 && st.y >= 120 && st.y <= 450 ? 'text' : 'arrow'
+    if (st.x !== sent.x || st.y !== sent.y || k !== sent.k) { sent = { x: st.x, y: st.y, k }; for (const fn of cursorFns) fn({ x: st.x / (W - 1), y: st.y / (H - 1), k }) }
   }
+  let sent = {}
+  const cursorFns = new Set()
   const timer = setInterval(draw, 33)
   const clamp = () => { st.x = Math.max(0, Math.min(W - 1, st.x)); st.y = Math.max(0, Math.min(H - 1, st.y)) }
   const api = {
@@ -49,6 +51,7 @@ function fakeDesktop() {
     session: async () => true,
     display: async (id) => { st.screen = Number(id); return true },
     cursor: async () => ({ x: st.x / W, y: st.y / H }),
+    onCursor: (fn) => { cursorFns.add(fn); return () => cursorFns.delete(fn) },
     clipboard: async (text) => { if (typeof text === 'string') { st.clip = text; return true } return st.clip || 'texto do PC' },
     input: (m) => {
       if (m.t === 'pos') { st.x = m.x * (W - 1); st.y = m.y * (H - 1) }
@@ -68,7 +71,7 @@ function fakeDesktop() {
       } else log(m.t)
     },
   }
-  return { api, capture: async () => canvas.captureStream(30), stop: () => clearInterval(timer), st }
+  return { api, capture: async () => Object.assign(canvas.captureStream(30), { visorCursor: 'overlay' }), stop: () => clearInterval(timer), st }
 }
 
 export default function RemoteLab() {

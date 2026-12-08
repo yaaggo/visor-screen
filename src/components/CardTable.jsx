@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Camera, CameraOff, FlipVertical2, Layers, MessageSquare, MicOff, Monitor, PictureInPicture2, Pin, PinOff, Plus, Settings2, Smartphone, Square, Star, Undo2, VolumeX, WifiOff, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { Avatar } from './ui.jsx'
-import './table.css'
 import { play } from '../lib/sound.js'
 import { attachFanPhysics } from '../lib/fanPhysics.js'
 

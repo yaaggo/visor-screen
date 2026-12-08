@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ArrowLeft, ArrowRight, Cast, ChevronLeft, ChevronRight, Clapperboard, DoorOpen, MonitorSmartphone, Layers, LogIn, LogOut, Plus, Radio, Trash2, UserRound, Users, X } from 'lucide-react'
 import { ServerFace, serverInitials, serverPhotoUrl, usePopover } from './ui.jsx'
-import './deck.css'
 import { play } from '../lib/sound.js'
 import SoundToggle from './SoundToggle.jsx'
 import { attachFanPhysics } from '../lib/fanPhysics.js'
@@ -150,8 +149,20 @@ export default function ServerHub({ servers, ownerId, onDelete, onLeave, returni
   // Pre-carrega as fotos de todas as cartas (ate 64 KiB cada) para o hover ja abrir com a foto.
   const photoKey = servers.map(s => s.id + ':' + (s.photo_url ?? s.photo_revision ?? '')).join('|')
   useLayoutEffect(() => {
+    // Uma foto por vez ocioso (decodificar os SVG das capas trava o celular se for tudo num quadro so).
     const idle = window.requestIdleCallback ?? (fn => setTimeout(fn, 200))
-    idle(() => { for (const s of servers) { const url = serverPhotoUrl(s); if (url) maskOf(url) } })
+    const urls = [...new Set(servers.map(serverPhotoUrl).filter(Boolean))]
+    let alive = true, box = null
+    const next = () => {
+      const url = alive && urls.shift()
+      if (!url || !canvas.current) return
+      box ??= photoBox()
+      const size = isCosmic(url) ? box.cosmic : box.size
+      const entry = photoMask(url, size, size, { cosmic:isCosmic(url) })
+      ;(entry.promise ?? Promise.resolve()).finally(() => idle(next, { timeout:3000 }))
+    }
+    idle(next, { timeout:3000 })
+    return () => { alive = false }
   }, [photoKey])
   // Entre duas cartas vizinhas o ponteiro sai de uma e entra na outra: espera um pouco antes de voltar a marca.
   const leaveTimer = useRef(0)

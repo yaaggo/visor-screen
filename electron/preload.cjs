@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld('visor', {
     display: (id) => ipcRenderer.invoke('remote:display', id),
     clipboard: (text) => ipcRenderer.invoke('remote:clipboard', text),
     cursor: () => ipcRenderer.invoke('remote:cursor'),
+    onCursor: (callback) => subscribe('remote:cursor-move', callback),
     input: (m) => ipcRenderer.send('remote:input', m),
   },
 })

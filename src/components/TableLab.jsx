@@ -1,3 +1,4 @@
+import './partStyles.js'
 import { useEffect, useRef, useState } from 'react'
 import { Plus, Square, Trash2, UserMinus, UserPlus } from 'lucide-react'
 import CardTable from './CardTable.jsx'

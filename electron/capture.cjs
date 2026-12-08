@@ -135,7 +135,7 @@ module.exports = function registerCapture(getWindow) {
       const [target, info] = await Promise.all([targetFor(source), app.getGPUInfo('basic')])
       if (!alive(session)) throw new Error('Captura cancelada')
       const gpu = info.gpuDevice?.find((device) => device.active)
-      const child = spawn(binary(), [...target, String(process.pid), String(gpu?.vendorId ?? 0), String(gpu?.deviceId ?? 0), ...dimensions], {
+      const child = spawn(binary(), [...target, String(process.pid), String(gpu?.vendorId ?? 0), String(gpu?.deviceId ?? 0), ...dimensions, ...(preset?.cursor === false ? ['nocursor'] : [])], {
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       })

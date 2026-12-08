@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom'
 import { Undo2, Volume2, VolumeX, X } from 'lucide-react'
 import { pref } from './SharePanel.jsx'
 import { desktop } from '../lib/env.js'
-import './mini.css'
 
 // Miniplayer de uma transmissao.
 // - Desktop: janela propria do Electron (window.open 'visor-mini', transparente e sempre no topo; mini.cjs move e

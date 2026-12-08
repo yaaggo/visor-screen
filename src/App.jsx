@@ -21,7 +21,7 @@ const SoundLab = lazy(() => import('./components/SoundLab.jsx'))
 // Controle remoto de teste: so no `npm run dev`, em #/remoto-teste (sem login, canal simulado).
 const RemoteLab = import.meta.env.DEV ? lazy(() => import('./components/RemoteLab.jsx')) : null
 // Clipes de teste: so no `npm run dev` no Electron, em #/clips-teste (sem login; volta para o deck de teste).
-const ClipsPage = import.meta.env.DEV ? lazy(() => import('./components/ClipsPage.jsx')) : null
+const ClipsPage = import.meta.env.DEV ? lazy(() => import('./components/partStyles.js').then(() => import('./components/ClipsPage.jsx'))) : null
 const page = () => location.hash === '#/sons' ? 'sons' : RemoteLab && location.hash.startsWith('#/remoto-teste') ? 'remoto' : TableLab && location.hash === '#/mesa-teste' ? 'mesa' : VoiceLab && location.hash === '#/voz-teste' ? 'voz' : DeckLab && location.hash.startsWith('#/deck-teste') ? 'deck' : ClipsPage && window.visor?.clips && location.hash === '#/clips-teste' ? 'clips' : null
 
 export default function App() {

@@ -75,7 +75,13 @@ body.rc-open { overscroll-behavior:none }
 .rc-stage { position:absolute; inset:0; overflow:hidden; touch-action:none; outline:none; cursor:default }
 .rc-stage.mode-mouse { cursor:none }
 .rc-view { position:absolute; inset:0; transform-origin:0 0; will-change:transform }
-.rc-view video { width:100%; height:100%; object-fit:contain; display:block; pointer-events:none }
+.rc-view video, .rc-view canvas { width:100%; height:100%; object-fit:contain; display:block; pointer-events:none }
+.rc-view canvas { position:absolute; inset:0; display:none }
+.rc-view.on-canvas canvas { display:block }
+/* o <video> continua tocando (som), invisivel, quando o canvas desenha os quadros */
+.rc-view.on-canvas video { position:absolute; inset:0; opacity:0 }
+.rc-cursor { position:absolute; left:0; top:0; width:24px; height:24px; pointer-events:none; opacity:0; z-index:2; will-change:transform; filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.45)) }
+.rc-cursor path { fill:#fff; stroke:#000; stroke-width:1.2; stroke-linejoin:round }
 .rc-wait { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:var(--muted) }
 
 /* Textarea fora da tela: recebe o teclado virtual (IME) e repassa como texto */

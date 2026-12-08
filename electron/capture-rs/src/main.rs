@@ -85,9 +85,13 @@ impl Drop for Apartment {
 
 fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let [kind, id, parent, vendor, device, width, height, fps] = args.as_slice() else {
-        return Err("uso: visor-capture <window|monitor> <hwnd|x,y> <pid> <vendorId> <deviceId> <largura> <altura> <fps>".into());
+    let [kind, id, parent, vendor, device, width, height, fps, flags @ ..] = args.as_slice() else {
+        return Err("uso: visor-capture <window|monitor> <hwnd|x,y> <pid> <vendorId> <deviceId> <largura> <altura> <fps> [nocursor]".into());
     };
+    // Remote control draws the cursor on the controller (lower latency), so the video goes without it.
+    if flags.iter().any(|f| f == "nocursor") {
+        capture::CAPTURE_CURSOR.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
     let _apartment = Apartment::init()?;
     let (tx, rx) = mpsc::channel();
     let input = tx.clone();

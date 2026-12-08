@@ -38,6 +38,9 @@ use windows::{
     core::{Interface, factory},
 };
 
+
+/// Cleared by the `nocursor` argument (remote control draws its own cursor).
+pub static CAPTURE_CURSOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const FRAME_BUFFERS: i32 = 2;
 
@@ -150,6 +153,9 @@ pub fn run(
     }))?;
     let session = pool.CreateCaptureSession(&item)?;
     session.SetIsBorderRequired(false)?;
+    if !CAPTURE_CURSOR.load(Ordering::Relaxed) {
+        let _ = session.SetIsCursorCaptureEnabled(false);
+    }
     if session.IsBorderRequired()? {
         return Err("O Windows manteve a borda da captura".into());
     }

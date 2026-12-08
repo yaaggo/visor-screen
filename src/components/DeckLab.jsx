@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import ServerHub from './ServerHub.jsx'
 import { Avatar } from './ui.jsx'
-import './board.css'
+import './partStyles.js'
 
 // Deck de teste (somente `npm run dev`, em #/deck-teste): o mesmo ServerHub com servidores simulados,
 // proprios e de outras pessoas, para testar a lixeira (apagar/sair) e a fisica das cartas. Sem Supabase.

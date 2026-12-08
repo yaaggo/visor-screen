@@ -16,16 +16,18 @@ import { API_BASE } from './env.js'
 import { endpointId } from './presence.js'
 import { mungeAnswer } from './quality.js'
 import { AppAudioMixer } from './appAudio.js'
+import { captureNative } from './nativeCapture.js'
 
-export const REMOTE_USERS = ['yago']
-export const remoteAllowed = (profile) => !!profile && REMOTE_USERS.includes(String(profile.username).toLowerCase())
+export { REMOTE_USERS, remoteAllowed } from './remoteUsers.js'
 
 const loadIce = createIceLoader(`${API_BASE}/api/turn`)
 
+// Resolucao nativa (texto nitido) exceto em Dados; a qualidade muda o teto de bits e o fps. Sob pouca banda o
+// WebRTC derruba fps antes da resolucao (maintain-resolution), como o AnyDesk.
 export const QUALITIES = [
-  { id: 'dados', label: 'Dados', height: 540, fps: 20, bitrate: 800_000, audio: 48_000 },
-  { id: 'auto', label: 'Equilibrado', height: 720, fps: 30, bitrate: 2_500_000, audio: 96_000 },
-  { id: 'wifi', label: 'Wi-Fi', height: 1080, fps: 60, bitrate: 10_000_000, audio: 160_000 },
+  { id: 'dados', label: 'Dados', height: 720, fps: 30, bitrate: 1_200_000, audio: 48_000 },
+  { id: 'auto', label: 'Equilibrado', height: 1080, fps: 60, bitrate: 5_000_000, audio: 96_000 },
+  { id: 'wifi', label: 'Wi-Fi', height: 1080, fps: 60, bitrate: 15_000_000, audio: 160_000 },
 ]
 export const quality = (id) => QUALITIES.find((q) => q.id === id) ?? QUALITIES[1]
 const onCellular = () => navigator.connection?.type === 'cellular' || navigator.connection?.saveData
@@ -266,11 +268,24 @@ export class RemoteHost {
     this.emit()
   }
 
+  // Captura Rust (WGC) sem o cursor: ~40 ms a menos que a do Chromium e 60 fps estaveis; o cursor vai a parte
+  // (onCursor) e o controle o desenha na hora. Ocupada (transmissao Rust na call) ou indisponivel: Chromium com cursor.
   async capture(sourceId) {
-    return navigator.mediaDevices.getUserMedia({
+    if (window.visor?.captureAvailable && await window.visor.captureAvailable().catch(() => false)) {
+      try {
+        const native = await captureNative(sourceId, { width: 1920, height: 1080, fps: 60, cursor: false })
+        const stream = new MediaStream([native.track])
+        stream.visorNative = native
+        stream.visorCursor = 'overlay'
+        return stream
+      } catch (error) { console.warn('[remote] captura nativa:', error.message) }
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId, maxWidth: 1920, maxHeight: 1080, maxFrameRate: 60, minFrameRate: 5 } },
     })
+    stream.visorCursor = 'video'
+    return stream
   }
 
   async onOffer(p) {
@@ -282,7 +297,7 @@ export class RemoteHost {
 
   async answer(p) {
     const s = this.session
-    if (s.pc) { s.pc.close(); s.stream?.getTracks().forEach((t) => t.stop()) }
+    if (s.pc) { s.pc.close(); stopStream(s.stream) }
     this.screens = await this.api.displays().catch(() => this.screens)
     if (this.session !== s) return
     const screen = this.screens.find((x) => x.sourceId === p.screen) ?? this.screens.find((x) => x.primary) ?? this.screens[0]
@@ -331,7 +346,9 @@ export class RemoteHost {
     await this.api.session({ displayId: s.displayId, device: s.name })
     await this.tune()
     clearInterval(s.beat)
-    s.beat = setInterval(() => this.tick(), 66)
+    s.offCursor?.()
+    s.offCursor = this.api.onCursor?.((c) => this.sendCursor(s, c)) ?? null
+    s.beat = setInterval(() => this.tick(), s.offCursor ? 1000 : 66)
     this.emit()
   }
 
@@ -343,7 +360,8 @@ export class RemoteHost {
     if (!params.encodings?.length) params.encodings = [{}]
     const h = s.stream?.getVideoTracks()[0]?.getSettings().height || 1080
     Object.assign(params.encodings[0], { maxBitrate: q.bitrate, maxFramerate: q.fps, scaleResolutionDownBy: Math.max(1, h / q.height), priority: 'high', networkPriority: 'high' })
-    params.degradationPreference = q.id === 'dados' ? 'maintain-resolution' : 'balanced'
+    params.degradationPreference = 'maintain-resolution'
+    s.stream?.visorNative?.setPreset({ width: 1920, height: 1080, fps: q.fps }).catch?.(() => {})
     try { await s.videoSender.setParameters(params) } catch { delete params.degradationPreference; await s.videoSender.setParameters(params).catch(() => {}) }
     if (s.audioSender?.track) {
       const ap = s.audioSender.getParameters()
@@ -356,7 +374,14 @@ export class RemoteHost {
   info() {
     const s = this.session
     if (!s?.ctl || s.ctl.readyState !== 'open') return
-    s.ctl.send(JSON.stringify({ t: 'info', name: this.name, screens: this.meta().screens, screen: s.sourceId, quality: s.quality, audio: s.audio }))
+    s.ctl.send(JSON.stringify({ t: 'info', name: this.name, screens: this.meta().screens, screen: s.sourceId, quality: s.quality, audio: s.audio, cursor: s.stream?.visorCursor ?? 'video' }))
+  }
+
+  // Cursor do PC assim que muda (helper a ~250 Hz), no canal sem retransmissao.
+  sendCursor(s, c) {
+    if (this.session !== s || s.move?.readyState !== 'open' || s.move.bufferedAmount > 8192) return
+    s.cx = c.x; s.cy = c.y
+    s.move.send(JSON.stringify({ t: 'cur', x: c.x, y: c.y, k: c.k }))
   }
 
   // ~15 Hz: posicao do cursor para o controller acompanhar o zoom; e o batimento do controller.
@@ -364,7 +389,7 @@ export class RemoteHost {
     const s = this.session
     if (!s) return
     if (Date.now() - s.lastBeat > 12000) return this.end('bye')
-    if (s.move?.readyState === 'open' && s.move.bufferedAmount < 4096) {
+    if (!s.offCursor && s.move?.readyState === 'open' && s.move.bufferedAmount < 4096) {
       const c = await this.api.cursor?.().catch(() => null)
       if (c && (c.x !== s.cx || c.y !== s.cy)) { s.cx = c.x; s.cy = c.y; s.move.send(JSON.stringify({ t: 'cur', x: c.x, y: c.y })) }
     }
@@ -431,12 +456,14 @@ export class RemoteHost {
     const s = this.session
     const screen = this.screens.find((x) => x.sourceId === sourceId)
     if (!s?.videoSender || !screen || screen.sourceId === s.sourceId) return
+    // Uma captura nativa por vez: solta a atual antes de abrir a da outra tela.
+    const old = s.stream
+    stopStream(old)
     const stream = await this.capture(screen.sourceId).catch(() => null)
-    if (!stream || this.session !== s) { stream?.getTracks().forEach((t) => t.stop()); return }
+    if (!stream || this.session !== s) { stopStream(stream); return }
     const video = stream.getVideoTracks()[0]
     video.contentHint = 'detail'
     await s.videoSender.replaceTrack(video)
-    s.stream?.getTracks().forEach((t) => t.stop())
     s.stream = stream
     s.sourceId = screen.sourceId
     s.displayId = screen.displayId
@@ -451,14 +478,57 @@ export class RemoteHost {
     if (!s) return
     this.session = null
     clearInterval(s.beat)
+    s.offCursor?.()
     if (signal) this.bus?.send(s.from, signal, { hostId: this.id })
     s.pc?.close()
-    s.stream?.getTracks().forEach((t) => t.stop())
+    stopStream(s.stream)
     s.mixer?.close()
     this.api.session(null)
     if (this.bus && !this.closed) this.bus.track(this.meta())
     this.emit()
   }
+}
+
+// Desenha cada quadro recebido num canvas assim que decodifica. O <video> do Chromium segura ~1-2 quadros para
+// suavizar a reproducao (medido: ~30 ms a mais); aqui so o quadro mais novo e desenhado (maxBufferSize 1) num
+// canvas 'desynchronized' (baixa latencia). Sem MediaStreamTrackProcessor: null (a pagina usa o <video>).
+export function renderLowLatency(stream, canvas, onSize) {
+  const track = stream?.getVideoTracks()[0]
+  if (!track || typeof MediaStreamTrackProcessor === 'undefined') return null
+  let reader
+  try { reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable.getReader() } catch { return null }
+  const ctx = canvas.getContext('2d', { desynchronized: true, alpha: false })
+  let stopped = false
+  ;(async () => {
+    while (!stopped) {
+      let r
+      try { r = await reader.read() } catch { break }
+      if (r.done) break
+      const f = r.value
+      if (stopped) { f.close(); break }
+      if (canvas.width !== f.displayWidth || canvas.height !== f.displayHeight) {
+        canvas.width = f.displayWidth
+        canvas.height = f.displayHeight
+        onSize?.(f.displayWidth, f.displayHeight)
+      }
+      ctx.drawImage(f, 0, 0)
+      f.close()
+    }
+  })()
+  return () => { stopped = true; reader.cancel().catch(() => {}) }
+}
+
+async function hardwareH264() {
+  try {
+    const r = await navigator.mediaCapabilities?.decodingInfo({ type: 'webrtc', video: { contentType: 'video/h264; profile-level-id=42e01f', width: 1920, height: 1080, bitrate: 5_000_000, framerate: 60 } })
+    return !!(r?.supported && r.powerEfficient)
+  } catch { return false }
+}
+
+function stopStream(stream) {
+  if (!stream) return
+  stream.getTracks().forEach((t) => t.stop())
+  stream.visorNative?.stop()
 }
 
 // ---------- CONTROLLER (qualquer aparelho) ----------
@@ -546,8 +616,16 @@ export class RemoteClient {
     this.emit()
     const pc = new RTCPeerConnection({ iceServers: await loadIce() })
     this.pc = pc
-    pc.addTransceiver('video', { direction: 'recvonly' })
+    const vt = pc.addTransceiver('video', { direction: 'recvonly' })
     pc.addTransceiver('audio', { direction: 'recvonly' })
+    // H264 primeiro so quando este aparelho decodifica por hardware (celular: VP8 por software a 1080p60 pesa e atrasa).
+    if (await hardwareH264()) {
+      const caps = RTCRtpReceiver.getCapabilities?.('video')?.codecs
+      if (caps && vt.setCodecPreferences) {
+        const rank = (c) => (c.mimeType === 'video/H264' ? 0 : 1)
+        try { vt.setCodecPreferences([...caps].sort((a, b) => rank(a) - rank(b))) } catch { /* ordem padrao */ }
+      }
+    }
     this.ctl = pc.createDataChannel('ctl', { ordered: true })
     this.move = pc.createDataChannel('move', { ordered: false, maxRetransmits: 0 })
     const onMessage = (e) => this.onData(e.data)
@@ -578,7 +656,7 @@ export class RemoteClient {
   onData(raw) {
     let m
     try { m = JSON.parse(raw) } catch { return }
-    if (m.t === 'cur') { this.cursor = { x: m.x, y: m.y }; for (const fn of this.cursorFns ?? []) fn(this.cursor) }
+    if (m.t === 'cur') { this.cursor = { x: m.x, y: m.y, k: m.k ?? this.cursor?.k ?? 'arrow' }; for (const fn of this.cursorFns ?? []) fn(this.cursor) }
     else if (m.t === 'info') { this.info = m; this.quality = m.quality; this.emit() }
     else if (m.t === 'clip') { this.clip = { text: String(m.s ?? ''), at: Date.now() }; this.emit() }
   }

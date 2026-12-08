@@ -2,6 +2,7 @@
 // O renderer recebe os comandos do aparelho pelo RTCDataChannel e repassa aqui; este modulo valida, converte
 // coordenadas normalizadas (0..1 na tela capturada) em pixels fisicos e escreve no stdin do visor-input.exe.
 const { spawn } = require('node:child_process')
+const { createInterface } = require('node:readline')
 const { existsSync } = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -35,10 +36,20 @@ function registerRemote(getWin) {
     if (child && !child.killed && child.exitCode === null) return child
     if (!available()) return null
     try {
-      child = spawn(exe(), [], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] })
-      child.on('error', () => { child = null })
-      child.on('exit', () => { child = null })
-      child.stdin.on('error', () => {})
+      const c = spawn(exe(), [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+      child = c
+      c.on('error', () => { if (child === c) child = null })
+      c.on('exit', () => { if (child === c) child = null })
+      c.stdin.on('error', () => {})
+      // Cursor do PC (posicao fisica + forma), so quando muda: vai direto ao renderer, sem polling.
+      createInterface({ input: c.stdout }).on('line', (line) => {
+        const [tag, px, py, shape] = line.split(' ')
+        if (tag !== 'c' || !session) return
+        const r = session.rect, w = getWin()
+        const n = (v) => Math.round(Math.max(-0.05, Math.min(1.05, v)) * 100000) / 100000
+        w?.webContents.send('remote:cursor-move', { x: n((Number(px) - r.x) / (r.width - 1)), y: n((Number(py) - r.y) / (r.height - 1)), k: shape || 'arrow' })
+      })
+      if (session) c.stdin.write('watch 1\n')
     } catch {
       child = null
     }
@@ -55,7 +66,7 @@ function registerRemote(getWin) {
   }
 
   function stop() {
-    if (session) write('release')
+    if (session) { write('release'); write('watch 0') }
     session = null
   }
 
@@ -81,7 +92,7 @@ function registerRemote(getWin) {
     if (!available()) return false
     session = { displayId: String(opts.displayId ?? '') }
     session.rect = rectOf(session.displayId)
-    helper()
+    write('watch 1')
     if (opts.device && Notification.isSupported())
       new Notification({ title: 'Controle remoto', body: `${String(opts.device).slice(0, 40)} conectado`, silent: false }).show()
     return true

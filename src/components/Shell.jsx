@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom'
 import { ArrowRight, MoreHorizontal, Pencil, Cast, ImagePlus, Link2, TriangleAlert, LogOut, MessageSquare, Mic, MicOff, Monitor, Plus, PhoneOff, Radio, Smartphone, Trash2, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import SoundToggle from './SoundToggle.jsx'
-import ServerBoard from './ServerBoard.jsx'
+import './partStyles.js'
 import { play } from '../lib/sound.js'
 import { supabase } from '../lib/supabase.js'
 import { applyRowEvent, createLiveRows } from '../lib/liveRows.js'
@@ -12,13 +12,19 @@ import { useRadar } from '../lib/radar.js'
 import { acquireTopic, presenceList } from '../lib/topics.js'
 import { Avatar, CopyButton, IconButton, ServerFace, usePopover } from './ui.jsx'
 import ServerHub from './ServerHub.jsx'
-import ClipsPage from './ClipsPage.jsx'
 import UpdateButton from './UpdateButton.jsx'
 import Tooltips from './Tooltips.jsx'
 import ProfilePhoto from './ProfilePhoto.jsx'
-import ScreenChannel from './ScreenChannel.jsx'
-import RemotePage, { RemoteHostOverlay } from './RemotePage.jsx'
-import { RemoteHost, remoteAllowed } from '../lib/remote.js'
+import { remoteAllowed } from '../lib/remoteUsers.js'
+import { lazyPart } from '../lib/lazyPart.js'
+
+// Partes pesadas fora do primeiro carregamento (o deck abre sem elas); pre-carregadas logo depois, entao abrir
+// um servidor, a sala ou os clipes continua instantaneo.
+const ServerBoard = lazyPart(() => import('./ServerBoard.jsx'))
+const ScreenChannel = lazyPart(() => import('./ScreenChannel.jsx'))
+const ClipsPage = lazyPart(() => import('./ClipsPage.jsx'))
+const RemotePage = lazyPart(() => import('./RemotePage.jsx'))
+const RemoteHostOverlay = lazyPart(() => import('./RemotePage.jsx'), 'RemoteHostOverlay')
 
 // Este PC recebendo controle remoto (desktop, conta liberada, "Permitir" ligado). Vive no Shell: funciona em
 // qualquer tela do app, inclusive com o Visor minimizado.
@@ -36,10 +42,13 @@ function useRemoteHost(profile) {
   }, [can])
   useEffect(() => {
     if (!can || !available || !enabled) { setSnap(null); return }
-    const host = new RemoteHost({ supabase, uid: profile.id, onChange: setSnap })
-    ref.current = host
-    host.start()
-    return () => { host.stop(); ref.current = null }
+    let host = null, alive = true
+    import('../lib/remote.js').then(({ RemoteHost }) => {
+      if (!alive) return
+      host = ref.current = new RemoteHost({ supabase, uid: profile.id, onChange: setSnap })
+      host.start()
+    })
+    return () => { alive = false; host?.stop(); ref.current = null }
   }, [can, available, enabled, profile.id])
   return {
     can, available, enabled, snap,
@@ -138,6 +147,15 @@ export default function Shell({ profile }) {
   const [collapsed, setCollapsed] = useState(false)
   // Celular: a lateral e uma gaveta; trocar de canal (ou de servidor) a fecha.
   useEffect(() => { if (matchMedia('(max-width: 860px)').matches) setCollapsed(false) }, [channelId, serverId])
+  // Depois que o deck aparece, baixa as partes sob demanda em segundo plano (uma por vez, quando o app esta ocioso).
+  useEffect(() => {
+    const parts = [ServerBoard, ScreenChannel, window.visor?.clips && ClipsPage, remoteAllowed(profile) && RemotePage].filter(Boolean)
+    const idle = window.requestIdleCallback ?? (fn => setTimeout(fn, 300))
+    let alive = true
+    const next = () => { const part = parts.shift(); if (part && alive) part.preload().catch(() => {}).finally(() => idle(next, { timeout: 2000 })) }
+    idle(next, { timeout: 2000 })
+    return () => { alive = false }
+  }, [])
 
   const [editing, setEditing] = useState(false)
   const [serverPhoto, setServerPhoto] = useState(null)
@@ -514,7 +532,7 @@ export default function Shell({ profile }) {
           </div>}
         </div>
       </main>
-      <RemoteHostOverlay host={remoteHost}/>
+      {remoteHost.snap && <RemoteHostOverlay host={remoteHost}/>}
     </div>
   )
 }

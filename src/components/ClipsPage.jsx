@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ChevronLeft, ChevronRight, Clapperboard, FolderOpen, Pause, Play, Trash2, Volume2, VolumeX, X } from 'lucide-react'
 import { springs } from './ServerHub.jsx'
-import './deck.css'
-import './clips.css'
 import { play } from '../lib/sound.js'
 import { attachFanPhysics } from '../lib/fanPhysics.js'
 import { createAsciiField } from '../lib/asciiField.js'

@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Plus, Trash2 } from 'lucide-react'
 import { Avatar } from './ui.jsx'
 import { play } from '../lib/sound.js'
-import './board.css'
 import { useAsciiField } from '../lib/useAsciiField.js'
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
