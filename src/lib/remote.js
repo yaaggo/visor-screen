@@ -232,7 +232,9 @@ export class RemoteHost {
     const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0')
     this.pending = { from: p.from, device, name, hash, code, timer: setTimeout(() => this.deny(), 60000) }
     this.bus.send(p.from, 'pending', { hostId: this.id, code })
-    window.visor?.attention?.()
+    // Janela escondida na bandeja: aparece para a aprovacao (remote.attention); sem ela, so pisca.
+    if (window.visor?.remote?.attention) window.visor.remote.attention()
+    else window.visor?.attention?.()
     this.emit()
   }
 

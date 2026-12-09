@@ -6,6 +6,7 @@ const audio = require('./audio.cjs')
 const registerCapture = require('./capture.cjs')
 const { setupMini } = require('./mini.cjs')
 const { registerRemote } = require('./remote.cjs')
+const { setupBackground } = require('./background.cjs')
 
 const DEV_URL = process.env.VISOR_DEV_URL // ex.: http://localhost:5173
 const MEDIA_PERMS = new Set(['media', 'display-capture', 'clipboard-sanitized-write', 'fullscreen'])
@@ -27,6 +28,7 @@ let priorityQueue = Promise.resolve()
 let priorityRequested = false
 let stopCapture = () => {}
 let stopRemote = () => {}
+let background = null // modo em segundo plano do controle remoto (background.cjs)
 
 function setStreamingPriority(enabled) {
   if (enabled === priorityRequested) return priorityQueue
@@ -59,7 +61,9 @@ function createWindow() {
       backgroundThrottling: false,
     },
   })
-  win.once('ready-to-show', () => win.show())
+  // Partida pelo Windows com o controle remoto em segundo plano: a janela fica escondida (icone na bandeja).
+  win.once('ready-to-show', () => { if (!background?.startHidden) win.show() })
+  win.on('close', (e) => background?.onClose(e))
 
   // Links externos abrem no navegador; navegacao interna bloqueada
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
@@ -129,12 +133,7 @@ function createWindow() {
   })
 }
 
-app.on('second-instance', () => {
-  if (win) {
-    if (win.isMinimized()) win.restore()
-    win.focus()
-  }
-})
+app.on('second-instance', () => background?.show())
 
 app.whenReady().then(() => {
   require('./updates.cjs').registerUpdates(app, ipcMain, () => win)
@@ -142,6 +141,7 @@ app.whenReady().then(() => {
   miniCtl = setupMini(() => win)
   stopCapture = registerCapture(() => win)
   stopRemote = registerRemote(() => win)
+  background = setupBackground({ getWindow: () => win, iconPath: path.join(__dirname, 'icon.png'), isDev: !!DEV_URL })
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(MEDIA_PERMS.has(perm)))
   session.defaultSession.setPermissionCheckHandler((_wc, perm) => MEDIA_PERMS.has(perm))
 

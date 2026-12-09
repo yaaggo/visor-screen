@@ -30,6 +30,9 @@ contextBridge.exposeInMainWorld('visor', {
   onUpdateProgress: callback => subscribe('update:progress',callback),
   onUpdateReady: callback => subscribe('update:ready',callback),
   attention: () => ipcRenderer.send('attention'),
+  // Janela visivel? Escondida = modo so-host do controle remoto (sem o app inteiro carregado).
+  windowVisible: () => ipcRenderer.sendSync('window:visible?'),
+  onWindowVisible: callback => subscribe('window:visible', callback),
   platform: process.platform,
   sources: () => ipcRenderer.invoke('sources'),
   audioApps: () => ipcRenderer.invoke('audio:apps'),
@@ -78,5 +81,8 @@ contextBridge.exposeInMainWorld('visor', {
     cursor: () => ipcRenderer.invoke('remote:cursor'),
     onCursor: (callback) => subscribe('remote:cursor-move', callback),
     input: (m) => ipcRenderer.send('remote:input', m),
+    // Segundo plano (background.cjs): inicia com o Windows, bandeja, fechar so esconde, PC sem suspender.
+    background: (on) => ipcRenderer.send('remote:background', !!on),
+    attention: () => ipcRenderer.send('remote:attention'),
   },
 })

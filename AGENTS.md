@@ -1,7 +1,7 @@
 # AGENTS.md — Visor (gta-screen)
 
 Guia de continuidade para agentes (Codex, Claude Code). Leia isto inteiro antes de mexer no projeto.
-Ultima atualizacao: 2026-12-08, versao 1.25.0 (atualizacao do app Android pelo proprio app).
+Ultima atualizacao: 2026-12-09, versao 1.26.0 (controle remoto em segundo plano: inicia com o Windows, bandeja).
 Ao terminar uma sessao de trabalho, atualize a secao "Estado atual".
 
 ## O que e
@@ -47,6 +47,7 @@ electron/
   capture.cjs      fonte selecionada, ciclo de vida do motor Rust e texturas compartilhadas
   capture-rs/      helper Rust (WGC/D3D11) usado pelo motor experimental
   clips.cjs        pasta Videos\Visor Clips (salvar/listar/ler/Lixeira) e F9 global do replay
+  background.cjs   controle remoto em segundo plano: bandeja, iniciar com o Windows (--hidden), fechar = esconder, PC sem suspender
   remote.cjs       controle remoto (host): telas, sessao, cursor, area de transferencia, entrada -> visor-input.exe
   capture-rs/src/bin/visor-input.rs   helper Rust de entrada (SendInput) lido do stdin
   mini.cjs         janela do miniplayer: segue o cursor, tamanho animado, gruda nas bordas, avisa o cursor sobre o app
@@ -63,6 +64,7 @@ src/
   lib/sources.js   captureWeb / captureDesktop / captureDevice / listDevices / matchAudio
   lib/nativeCapture.js   recebe VideoFrame do preload e monta uma track WebRTC
   lib/apkUpdate.js atualizacao do APK (manifesto + ponte VisorNative), mesma interface do atualizador desktop
+  lib/useRemoteHost.js   host do controle remoto no App (acima do Shell; vive com a janela escondida)
   lib/remote.js    controle remoto: RemoteHost (PC), RemoteClient (celular/PC), canal remote:<uid>, qualidades
   lib/voice.js     VoiceMesh: voz da call (malha de audio por par, sinal 'voice' no canal da sala)
   lib/appAudio.js  AppAudioMixer: AudioWorklet por app -> MediaStreamDestination (1 track)
@@ -241,6 +243,16 @@ Medido em 2026-11-18 nesta maquina (Electron/Chromium 156, loopback local, conte
 - Qualidades e dados moveis (teto; tela parada gasta bem menos): Dados 720p30 1,2 Mbps ~0,57 GB/h; Equilibrado 1080p60
   5 Mbps ~2,4 GB/h; Wi-Fi 1080p60 15 Mbps ~7,2 GB/h. Rede celular/economia de dados escolhe Dados.
 - Limites: UAC, tela de bloqueio e janelas de administrador nao recebem entrada (UIPI). Sem TURN.
+- Segundo plano (1.26.0, como o acesso autonomo do AnyDesk; so para a conta liberada, os outros nao veem nada):
+  com "Permitir controle" ligado, `useRemoteHost` (App) manda `remote:background` e `electron/background.cjs` grava
+  `userData/background.json`, registra o Visor para iniciar com o Windows com `--hidden` (so empacotado; o portatil
+  registra `PORTABLE_EXECUTABLE_FILE`), cria o icone da bandeja (Abrir Visor / Sair; clique abre), segura
+  `powerSaveBlocker('prevent-app-suspension')` e faz o 'close' da janela so esconder. Janela escondida = App sem o
+  Shell (`visor.windowVisible()` sincrono + evento `window:visible`): so login + RemoteHost, sem deck/sala/campo ASCII.
+  Fechar a janela solta a sala (o Shell desmonta) e mantem a sessao remota. Aparelho novo pedindo acesso chama
+  `remote.attention` e a janela aparece com o dialogo do codigo. Desligar "Permitir" tira tudo e mostra a janela.
+  Seguranca igual: conta + aparelho aprovado (token de 128 bits); o usuario recusou senha extra. A sessao Supabase
+  precisa estar salva (se deslogar, nada roda ate entrar de novo). Suspensao manual/fechar a tampa ainda desliga o PC.
 
 ### Android
 - `npm run dist:android` = vite build + `cap sync android` + `gradlew assembleRelease` (JDK 21 Adoptium, SDK em
@@ -334,6 +346,13 @@ npx vercel deploy --prod --yes   # opcional: push em main ja publica
 - Envs: `.env.local` (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VERCEL_OIDC_TOKEN). Nao commitar.
 
 ## Estado atual
+
+1.26.0 — controle remoto em segundo plano (2026-12-09). Ver "Segundo plano (1.26.0)" em Controle remoto.
+- QA no Electron dev (processo principal por --inspect, renderer por CDP): partida com `--hidden` fica escondida e
+  `windowVisible()` false; segunda instancia mostra; fechar esconde (janela viva) e com conta logada (temporaria,
+  apagada) o Shell desmonta (root vazio) e volta ao abrir; desligar volta a janela, grava false e fechar encerra.
+  `npm run test:unit` passou. Nao verificado: icone da bandeja visto na tela, item de inicializacao no app instalado
+  apos reiniciar o Windows, celular conectando com o PC so na bandeja, bloqueio de suspensao (powercfg pede admin).
 
 1.25.0 — app Android se atualiza (2026-12-08). Ver "Atualizacao (1.25.0)" em Android.
 - QA no emulador (build debug com a ponte real, chamada pelo devtools do WebView): version() = 1.25.0; argumentos

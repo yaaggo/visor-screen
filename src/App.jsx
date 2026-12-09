@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { supabase } from './lib/supabase.js'
 import { restoreSession } from './lib/session.js'
 import Login from './components/Login.jsx'
+import { useRemoteHost } from './lib/useRemoteHost.js'
 function ShellLoadError() {
   return <div className="boot boot-retry">
     <span role="alert">Falha ao carregar o Visor</span>
@@ -33,6 +34,11 @@ export default function App() {
   }, [])
   const [state, setState] = useState({ status: 'loading' })
   const retry = useRef(null)
+  // Desktop iniciado com o Windows (controle remoto em segundo plano): janela escondida na bandeja = so o host,
+  // sem o Shell. Abrir a janela monta o app; fechar (esconde) solta a sala e volta ao so-host.
+  const [visible, setVisible] = useState(() => window.visor?.windowVisible?.() ?? true)
+  useEffect(() => window.visor?.onWindowVisible?.(v => setVisible(!!v)), [])
+  const remoteHost = useRemoteHost(state.profile)
 
   useEffect(() => {
     let active = true, signedOut = false, running = false, delay = 2000, timer
@@ -82,5 +88,6 @@ export default function App() {
   </div>
   if (state.status === 'loading') return loading
   if (!state.profile) return <Login onReady={(_, profile) => setState({ status: 'ready', profile })} />
-  return <Suspense fallback={loading}><Shell profile={state.profile} /></Suspense>
+  if (!visible) return null
+  return <Suspense fallback={loading}><Shell profile={state.profile} remoteHost={remoteHost} /></Suspense>
 }

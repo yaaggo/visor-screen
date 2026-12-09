@@ -26,40 +26,6 @@ const ClipsPage = lazyPart(() => import('./ClipsPage.jsx'))
 const RemotePage = lazyPart(() => import('./RemotePage.jsx'))
 const RemoteHostOverlay = lazyPart(() => import('./RemotePage.jsx'), 'RemoteHostOverlay')
 
-// Este PC recebendo controle remoto (desktop, conta liberada, "Permitir" ligado). Vive no Shell: funciona em
-// qualquer tela do app, inclusive com o Visor minimizado.
-function useRemoteHost(profile) {
-  const can = !!window.visor?.remote && remoteAllowed(profile)
-  const [available, setAvailable] = useState(false)
-  const [enabled, setEnabled] = useState(() => localStorage.getItem('visor.remoteHost') === '1')
-  const [snap, setSnap] = useState(null)
-  const ref = useRef(null)
-  useEffect(() => {
-    if (!can) return
-    let alive = true
-    window.visor.remote.available().then(v => alive && setAvailable(!!v)).catch(() => {})
-    return () => { alive = false }
-  }, [can])
-  useEffect(() => {
-    if (!can || !available || !enabled) { setSnap(null); return }
-    let host = null, alive = true
-    import('../lib/remote.js').then(({ RemoteHost }) => {
-      if (!alive) return
-      host = ref.current = new RemoteHost({ supabase, uid: profile.id, onChange: setSnap })
-      host.start()
-    })
-    return () => { alive = false; host?.stop(); ref.current = null }
-  }, [can, available, enabled, profile.id])
-  return {
-    can, available, enabled, snap,
-    setEnabled: v => { localStorage.setItem('visor.remoteHost', v ? '1' : '0'); setEnabled(v) },
-    approve: () => ref.current?.approve(),
-    deny: () => ref.current?.deny(),
-    forget: device => ref.current?.forget(device),
-    end: () => ref.current?.end('bye'),
-  }
-}
-
 // Lista viva de uma tabela (select inicial + realtime)
 function useLive(table, filter, order, deps) {
   const [rows, setRows] = useState(null)
@@ -138,9 +104,8 @@ function coverFlight(move, item) {
   return () => { shape.cancel(); restore() }
 }
 
-export default function Shell({ profile }) {
+export default function Shell({ profile, remoteHost }) {
   const { serverId, channelId, clips, join, remote } = useRoute()
-  const remoteHost = useRemoteHost(profile)
   const showRemote = !serverId && remote && remoteAllowed(profile)
   const [servers, setServers] = useLive('servers', null, 'created_at', [])
   const [channels, setChannels] = useLive('channels', serverId ? ['server_id', serverId] : false, 'created_at', [serverId])
