@@ -1,7 +1,7 @@
 # AGENTS.md — Visor (gta-screen)
 
 Guia de continuidade para agentes (Codex, Claude Code). Leia isto inteiro antes de mexer no projeto.
-Ultima atualizacao: 2026-12-09, versao 1.26.0 (controle remoto em segundo plano: inicia com o Windows, bandeja).
+Ultima atualizacao: 2026-12-09, versao 1.26.1 (borda de controle remoto so no PC).
 Ao terminar uma sessao de trabalho, atualize a secao "Estado atual".
 
 ## O que e
@@ -243,6 +243,10 @@ Medido em 2026-11-18 nesta maquina (Electron/Chromium 156, loopback local, conte
 - Qualidades e dados moveis (teto; tela parada gasta bem menos): Dados 720p30 1,2 Mbps ~0,57 GB/h; Equilibrado 1080p60
   5 Mbps ~2,4 GB/h; Wi-Fi 1080p60 15 Mbps ~7,2 GB/h. Rede celular/economia de dados escolhe Dados.
 - Limites: UAC, tela de bloqueio e janelas de administrador nao recebem entrada (UIPI). Sem TURN.
+- Borda no PC (1.26.1): durante a sessao, `remote.cjs` abre uma janela transparente sobre a tela controlada (sem foco,
+  ignora o mouse, topo nivel screen-saver, segue troca de tela e mudanca de monitor) com luz branca nas bordas respirando.
+  `setContentProtection(true)` (WDA_EXCLUDEFROMCAPTURE) a tira da captura: o celular nao a ve. Titulo comeca com
+  "Visor" (fora da lista de janelas para transmitir). Fecha ao encerrar a sessao.
 - Segundo plano (1.26.0, como o acesso autonomo do AnyDesk; so para a conta liberada, os outros nao veem nada):
   com "Permitir controle" ligado, `useRemoteHost` (App) manda `remote:background` e `electron/background.cjs` grava
   `userData/background.json`, registra o Visor para iniciar com o Windows com `--hidden` (so empacotado; o portatil
@@ -346,6 +350,12 @@ npx vercel deploy --prod --yes   # opcional: push em main ja publica
 - Envs: `.env.local` (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VERCEL_OIDC_TOKEN). Nao commitar.
 
 ## Estado atual
+
+1.26.1 — borda de controle remoto so no PC (2026-12-09). Ver "Borda no PC (1.26.1)" em Controle remoto.
+- QA no Electron dev com sessao real (`visor.remote.session`): janela visivel cobrindo 1920x1080, sem foco, no topo;
+  captura da tela (desktopCapturer) com a borda protegida = lateral preta igual a antes (soma 5); controle sem a
+  protecao = lateral clara (24378); encerrar a sessao fecha a janela. Nao verificado a olho (prints tambem a excluem),
+  nem sobre jogo em tela cheia exclusiva (pode ficar por baixo) e nem com o celular de verdade.
 
 1.26.0 — controle remoto em segundo plano (2026-12-09). Ver "Segundo plano (1.26.0)" em Controle remoto.
 - QA no Electron dev (processo principal por --inspect, renderer por CDP): partida com `--hidden` fica escondida e
