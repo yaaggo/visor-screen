@@ -22,8 +22,8 @@ function Remove-OldVersions($keep, [switch]$Apks) {
   $dirs = Get-Versions | Where-Object { $_ -notin @($keep) }
   foreach ($d in $dirs) { npx.cmd supabase storage rm -r "ss:///desktop-updates/$d" @remote --yes *> $null; Write-Host "Removida versao antiga $d" }
   if (-not $Apks) { return }
-  $apks = (npx.cmd supabase storage ls 'ss:///desktop-updates/android/' @remote 2>$null | Out-String | ConvertFrom-Json).paths | Where-Object { $_ -match '^Visor-.+\.apk$' -and $_ -notin @($keep | ForEach-Object { "Visor-$_.apk" }) }
-  if (Test-Path -LiteralPath "release/Visor-$Version.apk") { foreach ($a in $apks) { npx.cmd supabase storage rm "ss:///desktop-updates/android/$a" @remote --yes *> $null; Write-Host "Removido $a" } }
+  $oldApks = (npx.cmd supabase storage ls 'ss:///desktop-updates/android/' @remote 2>$null | Out-String | ConvertFrom-Json).paths | Where-Object { $_ -match '^Visor-.+\.apk$' -and $_ -notin @($keep | ForEach-Object { "Visor-$_.apk" }) }
+  if (Test-Path -LiteralPath "release/Visor-$Version.apk") { foreach ($a in $oldApks) { npx.cmd supabase storage rm "ss:///desktop-updates/android/$a" @remote --yes *> $null; Write-Host "Removido $a" } }
 }
 # Antes de enviar: so fica a versao no ar (a maior), entao o bucket nunca passa de 2 instaladores (~240 MB).
 $live = Get-Versions | Sort-Object { [version]$_ } | Select-Object -Last 1
