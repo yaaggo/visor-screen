@@ -1,3 +1,5 @@
+import { ensureProfile } from './login.js'
+
 const invalidCodes = new Set([
   'bad_jwt', 'session_not_found', 'session_expired', 'user_not_found', 'user_banned',
   'refresh_token_not_found', 'refresh_token_already_used',
@@ -16,9 +18,9 @@ export async function restoreSession(client) {
     if (!session.data.session) return { status: 'login' }
     const user = await client.auth.getUser()
     if (user.error) return authFailure(user.error)
-    const { data, error } = await client.from('profiles').select('id, username').eq('id', user.data.user.id).maybeSingle()
+    const { profile, error } = await ensureProfile(client, user.data.user)
     if (error) return { status: 'retry' }
-    return data ? { status: 'ready', profile: data } : { status: 'login' }
+    return profile ? { status: 'ready', profile, user: user.data.user } : { status: 'login' }
   } catch {
     return { status: 'retry' }
   }

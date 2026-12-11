@@ -21,7 +21,7 @@ test('a sessão só é invalidada com confirmação do Auth', async () => {
     assert.equal((await restoreSession(client(input))).status, 'retry')
   assert.equal((await restoreSession(client({ userError: { code: 'session_not_found' } }))).status, 'invalid')
   assert.equal((await restoreSession(client({ session: null }))).status, 'login')
-  assert.deepEqual(await restoreSession(client()), { status: 'ready', profile })
+  assert.deepEqual(await restoreSession(client()), { status: 'ready', profile, user })
 })
 
 test('a carga preserva inserções, atualizações e exclusões recebidas durante o SELECT', async () => {

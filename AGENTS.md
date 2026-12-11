@@ -1,13 +1,13 @@
 # AGENTS.md — Visor (gta-screen)
 
 Guia de continuidade para agentes (Codex, Claude Code). Leia isto inteiro antes de mexer no projeto.
-Ultima atualizacao: 2026-12-09, versao 1.26.1 (borda de controle remoto so no PC).
+Ultima atualizacao: 2026-12-11, versao 1.27.0 (contas reais: e-mail confirmado + senha de 8+).
 Ao terminar uma sessao de trabalho, atualize a secao "Estado atual".
 
 ## O que e
 
 Compartilhamento de tela ate 1080p/60 fps com chat de texto, em servidores publicos.
-Login com nome de usuario + senha de 1 a 4 caracteres (so para poder voltar com o mesmo nome).
+Login com e-mail ou nome + senha de 8+ caracteres; cadastro confirmado por codigo no e-mail (ver "Contas e e-mail").
 Microfone opcional na call (secundario, sempre comeca desligado; ver "Voz"). Audio da transmissao: Mudo ou Tudo, com lista de apps EXCLUIDOS (o que nao deve sair),
 ou o audio de uma placa de captura.
 Duas formas de uso, mesmo codigo React:
@@ -104,11 +104,10 @@ Tabelas em `public`, todas com RLS:
 - Realtime em `servers`, `channels`, `messages`.
 - Auth: e-mail/senha, sem confirmacao, anonimo desligado, rate limit sign_in_sign_ups = 30, site_url = producao.
 
-Login (`src/components/Login.jsx`): conta Supabase de e-mail/senha com e-mail sintetico `<nome minusculo>@visor-screen.vercel.app`
-e senha `visor-pin:<senha>` (o Supabase exige 6+; o segredo real sao os 1-4 caracteres). Confirmacao de e-mail desligada,
-login anonimo desligado. Fluxo: `signInWithPassword`; se falhar, `signUp`; se o signUp disser que ja existe -> "Senha incorreta".
-Perfil e criado no primeiro login. Sair = so `signOut()` (o nome continua reservado).
-Seguranca: senha de 4 caracteres e fraca de proposito (pedido do usuario); o rate limit do Auth (30 tentativas / 5 min por IP) freia forca bruta.
+Login (contas reais desde a 1.27.0, ver "Contas e e-mail"): e-mail confirmado + senha de 8+ caracteres. O nome continua
+sendo a identidade no app e tambem serve para entrar. Contas antigas (e-mail sintetico `<nome>@visor-screen.vercel.app`,
+senha `visor-pin:<pin>`) entram pelo nome + PIN e vinculam e-mail e senha nova uma vez (tela de boas-vindas).
+Sair = so `signOut()`.
 Em 2026-11-18 todos os usuarios foram apagados na migracao para senha; o servidor `estudio` ficou sem dono (owner_id null).
 
 ## Transmissao
@@ -275,6 +274,44 @@ Medido em 2026-11-18 nesta maquina (Electron/Chromium 156, loopback local, conte
 - QA no emulador: AVD `visor_qa`; para apontar o WebView ao Vite, build debug temporario com `server.url` e `adb reverse`
   (restaurar o config depois).
 
+### Contas e e-mail (1.27.0)
+- Tela inicial (`Login.jsx`, pecas em `authUi.jsx`, logica em `lib/login.js`): **Entrar** = "e-mail ou usuário" + senha
+  (olho para mostrar) + links "Criar conta" e "Esqueci a senha". **Criar conta** = usuário (checa se esta livre ao digitar,
+  RPC `username_available`), e-mail, senha (barra de forca 0-4, minimo 8), confirmar senha. Depois vem o **codigo de 6
+  digitos** do e-mail (`CodeStep`: caixas como o antigo PIN, completa = envia; "Reenviar" com espera de 60 s guardada em
+  localStorage). **Esqueci a senha** = e-mail -> codigo -> `NewPassword` (`AccountSetup.jsx`). Sempre diz "enviado" (nao
+  revela se o e-mail tem conta); so o limite de envio aparece.
+- O e-mail traz o codigo E um botao (`?token_hash=..&type=..` no site; `lib/authLink.js` confirma e limpa o endereco).
+  O codigo existe porque o desktop (file://) e o Android nao recebem link: tudo se confirma dentro do app.
+- Entrar pelo nome: RPC `login_email(nome, senha)` (security definer) compara a senha com o bcrypt de `auth.users` e so
+  entao devolve o e-mail (ninguem descobre o e-mail de outra pessoa); `legacy=true` quando a senha e o PIN antigo
+  (o app entra com `visor-pin:<pin>`). 8 erros por nome em 15 min = bloqueio (`private.login_failures`), alem do limite
+  por IP do Auth.
+- Conta antiga (`isLegacy` = e-mail sintetico): `Welcome` pede e-mail, senha nova e confirmacao. A senha vale na hora
+  (`updateUser({password, data:{password_set:true}})`); o e-mail fica pendente (`new_email`) ate o codigo
+  (`verifyOtp type email_change`). Com a senha trocada da para seguir ("Depois"); o pedido volta na proxima abertura.
+- Cadastro: trigger `on_auth_user_created` cria o perfil com `raw_user_meta_data.username` (nome reservado de forma
+  atomica; nome em uso = signUp falha com "Database error saving new user" -> "Nome em uso"). Cadastro sem confirmar ha
+  24 h libera o nome. `ensureProfile` cria o perfil pelo metadata se faltar.
+- Anti-bot e anti-spam: confirmacao obrigatoria; Auth `max_frequency` 60 s por usuario, `email_sent` 60/h no projeto,
+  `sign_in_sign_ups` e `token_verifications` 30 por 5 min por IP; espera de 60 s no app. Proximo passo opcional:
+  CAPTCHA Turnstile no cadastro/recuperar (Supabase tem suporte nativo).
+- Arquivos: migracoes `20261211120000_real_accounts.sql` (RPCs + trigger) e `20261211120100_close_legacy_signup.sql`
+  (bloqueia cadastro com e-mail sintetico, que o app antigo ainda faria), `supabase/config.toml` (confirmacao, minimo 8,
+  troca de e-mail confirmada so no novo, limites, modelos) e `supabase/templates/*.html` (pt-BR, sem imagens).
+- E-mail (gratis, pedido do usuario: nada pago): Gmail do app `visor.app.contas@gmail.com` (nome "Visor App", foto
+  `release/marca/visor-perfil.png`, verificacao em 2 etapas ligada) via SMTP do Gmail: `smtp.gmail.com:465`, usuario e
+  remetente = o endereco, nome "Visor", senha = senha de app do Google (16 letras, so no painel do Supabase, nunca no
+  repo). Configurado no painel (Auth > Emails > SMTP Settings) em 2026-12-11; o Supabase sobe o limite para 30 e-mails/h
+  (ajustavel em Rate limits). Gmail gratis aguenta ~500/dia. A senha da conta Google fica com o usuario.
+- Para publicar, nesta ordem: (1) `npx supabase db push --remote --yes` (as duas migracoes). (2) `npx supabase config
+  push --yes` (o bloco SMTP do config.toml fica comentado: o push nao mexe no SMTP do painel). (3) deploy/push do app.
+  Entre (1)-(2) e (3) o app antigo nao cadastra ninguem (fica so o login).
+- QA (2026-12-11): Vite dev com o cliente Supabase simulado no navegador (nada no remoto): conta antiga nome + PIN ->
+  boas-vindas -> senha/e-mail -> codigo errado e certo -> deck; cadastro com nome em uso, nome livre, forca, codigo ->
+  deck (nome no metadata); esqueci a senha -> codigo -> senha nova, em 375 px. `npm run test:unit` passou (31).
+  Depois validado em producao (ver Estado atual 1.27.0).
+
 ### TURN
 Sem TURN, NAT simetrico/CGNAT pode nao conectar. Para ativar (Cloudflare Realtime TURN):
 ```
@@ -350,6 +387,19 @@ npx vercel deploy --prod --yes   # opcional: push em main ja publica
 - Envs: `.env.local` (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VERCEL_OIDC_TOKEN). Nao commitar.
 
 ## Estado atual
+
+1.27.0 — contas reais com e-mail e senha (2026-12-11). Ver "Contas e e-mail (1.27.0)".
+- Producao: migracoes `real_accounts` e `close_legacy_signup` aplicadas, `config push` (confirmacao ligada, minimo 8,
+  codigo de 6 digitos, modelos pt-BR), SMTP do Gmail do app no painel.
+- QA real (Supabase de producao, contas temporarias apagadas no fim; e-mails para aliases `visor.app.contas+qaN@gmail.com`):
+  cadastro -> codigo chegou na aba Principal do Gmail em ~8 s -> deck com perfil do trigger; conta antiga criada pelo
+  fluxo antigo (nome + PIN) -> boas-vindas -> senha/e-mail -> codigo -> deck; depois PIN antigo recusado, nome + senha
+  nova e e-mail + senha entram; cadastro com e-mail sintetico bloqueado; e-mail de recuperacao chegou; bloqueio na 9a
+  tentativa errada por nome. `npm test` (unit + UI) passou.
+- Nao verificado: e-mail chegando em provedores fora do Gmail (Outlook, Hotmail), link do e-mail aberto no site,
+  recuperacao de senha completa com codigo real, APK no celular.
+- Storage: 19 instaladores antigos (2,2 GB) apagados do bucket `desktop-updates` (sobrou ~120 MB); o
+  `publish-update.ps1` agora limpa antes e depois de publicar.
 
 1.26.1 — borda de controle remoto so no PC (2026-12-09). Ver "Borda no PC (1.26.1)" em Controle remoto.
 - QA no Electron dev com sessao real (`visor.remote.session`): janela visivel cobrindo 1920x1080, sem foco, no topo;
@@ -915,7 +965,9 @@ QA de 2026-11-24 na 1.16.1, commit cbe3cbb. Main local e remota conferidas. O HT
 - Testado no app instalado: 1.7.0 -> 1.7.1 pelo botao (download ~12 s, fechou, instalou e reabriu na 1.7.1
   em ~30 s). Fluxo em segundo plano da 1.7.1 validado contra o canal real (pronto em ~3 s, segunda checagem `ready`).
 - `publish-update.ps1` apaga cada objeto antes de enviar (o CLI nao sobrescreve). O bucket e do plano gratuito
-  (~120 MB por versao): apague as partes de versoes antigas depois de publicar.
+  (1 GB, ~116 MB por versao): depois de trocar os manifestos o script apaga sozinho as pastas de versoes antigas e os
+  APKs antigos (`Remove-OldVersions`). Em 2026-12 19 versoes acumuladas (2,2 GB) estouraram a cota da organizacao
+  (Storage Size 176%, aviso de restricao a partir de 05/01/2027).
 
 1.7.0 — atualizacao automatica, lateral nova e lixeira do deck (2026-11-19):
 - Desktop empacotado consulta `desktop-updates/latest.json` (bucket privado do Supabase, leitura para

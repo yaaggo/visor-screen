@@ -1662,6 +1662,84 @@ button:disabled {
   animation: breathe 1s ease-in-out infinite;
 }
 
+/* ---------- Contas: entrar, criar conta, codigo, boas-vindas (1.27.0) ---------- */
+.auth-stage { display: grid; place-items: center; width: 100%; }
+.auth-view .brand { margin-bottom: 24px; }
+.auth-wide { grid-column: 1 / -1; }
+.auth-in { animation: rise var(--t-med) var(--spring) calc(var(--i, 0) * 45ms + 60ms) both; }
+.field-password input { padding-right: 52px; }
+.field-eye {
+  position: absolute; right: 10px; top: 50%; translate: 0 -50%;
+  display: grid; place-items: center; width: 34px; height: 34px;
+  border-radius: var(--r-sm); color: var(--faint);
+  transition: color var(--t-fast), background var(--t-fast), scale var(--t-med) var(--bounce);
+}
+.field-eye:hover { color: var(--text); background: var(--hover); }
+.field-eye:active { scale: .9; }
+.field:not(.has-value) .field-eye { opacity: 0; pointer-events: none; }
+.field-strength {
+  position: absolute; left: 18px; right: 56px; bottom: 7px;
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+  opacity: 0; transition: opacity var(--t-fast);
+}
+.field.has-value .field-strength { opacity: 1; }
+.field-strength i {
+  height: 2px; border-radius: 2px; background: var(--line-strong);
+  transform-origin: left; transition: background var(--t-med) var(--out), scale var(--t-med) var(--spring);
+}
+.field-strength i.on { background: var(--white); }
+.field-strength[data-score="1"] i.on { background: var(--muted); }
+.field-strength i.on { animation: strength-in var(--t-med) var(--spring); }
+@keyframes strength-in { from { scale: .2 1; } }
+.field.has-strength input { padding-bottom: 12px; padding-top: 18px; }
+.field-count svg { display: block; color: var(--white); animation: rise var(--t-fast) var(--spring); }
+
+.auth-links {
+  grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 12px;
+  margin-top: 6px; padding: 0 4px;
+}
+.auth-links button {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: var(--muted); font-size: 13px; font-weight: 550; padding: 6px 2px;
+  border-radius: var(--r-sm); transition: color var(--t-fast);
+}
+.auth-links button:hover:not(:disabled) { color: var(--white); }
+.auth-links button:disabled { color: var(--faint); cursor: default; font-variant-numeric: tabular-nums; }
+.auth-links:has(> :only-child) { justify-content: center; }
+
+.auth-note {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; margin-bottom: 4px; min-width: 0;
+}
+.auth-note-icon {
+  flex: none; display: grid; place-items: center; width: 36px; height: 36px;
+  border-radius: 50%; border: 1px solid var(--line); color: var(--text); background: var(--surface);
+}
+.auth-note-text { display: grid; gap: 2px; min-width: 0; }
+.auth-note-text b { font-size: 14px; font-weight: 600; }
+.auth-note-text span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phase-error .auth-note-text b { color: var(--white); }
+
+.pin-code { grid-column: 1 / -1; grid-template-columns: repeat(var(--n, 6), 1fr); }
+.pin-code .pin-cell { height: 58px; }
+.pin-digit { font-size: 21px; font-weight: 650; font-variant-numeric: tabular-nums; animation: digit-in var(--t-med) var(--bounce); }
+@keyframes digit-in { from { scale: .4; opacity: 0; } }
+.pin-code.is-busy .pin-cell { animation: breathe 1s ease-in-out infinite; }
+.phase-done .pin-code .pin-cell { border-color: var(--white); transition: border-color var(--t-med); }
+
+.auth-hello { grid-column: 1 / -1; display: grid; gap: 4px; margin: -8px 0 10px; }
+.auth-hello-name { font-size: 24px; font-weight: 650; letter-spacing: -.03em; }
+.auth-hello span:last-child { color: var(--muted); font-size: 14px; }
+
+.auth-toast {
+  position: fixed; top: max(20px, env(safe-area-inset-top)); left: 50%; translate: -50% 0;
+  padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--raised); color: var(--text); font-size: 13px; font-weight: 600;
+  animation: rise var(--t-med) var(--spring) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-in, .pin-digit, .field-strength i.on, .auth-toast { animation: none; }
+}
+
 /* ---------- Dropdown vertical no painel ---------- */
 .dd {
   border-radius: var(--r-md);
