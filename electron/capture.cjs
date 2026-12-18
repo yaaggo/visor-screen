@@ -1,6 +1,6 @@
 const { app, desktopCapturer, ipcMain, screen, sharedTexture } = require('electron')
 const { spawn } = require('node:child_process')
-const { existsSync } = require('node:fs')
+const { appendFile, existsSync, rename, stat } = require('node:fs')
 const path = require('node:path')
 const { createInterface } = require('node:readline')
 
@@ -29,6 +29,25 @@ async function targetFor(id) {
   const point = screen.dipToScreenPoint({ x: x + Math.floor(width / 2), y: y + Math.floor(height / 2) })
   return ['monitor', `${point.x},${point.y}`]
 }
+
+// Small rolling log (userData/capture.log) so a dropped broadcast leaves a reason behind.
+let logPath = null
+function log(text) {
+  try {
+    logPath ??= path.join(app.getPath('userData'), 'capture.log')
+    const line = `${new Date().toISOString()} ${String(text).trim().slice(0, 400)}\n`
+    stat(logPath, (_, info) => {
+      const write = () => appendFile(logPath, line, () => {})
+      if (info?.size > 256 * 1024) rename(logPath, logPath + '.old', write)
+      else write()
+    })
+  } catch {}
+}
+
+// sendSharedTexture gives up after 1 s. A renderer busy for a moment (heavy game,
+// alt-tab, GC) costs that frame only; the session ends only after this long without
+// a single delivered frame.
+const FORWARD_GIVE_UP_MS = 8000
 
 function alive(session) {
   return !session.stopped && !session.contents.isDestroyed() && !session.frame.isDestroyed()
@@ -89,6 +108,7 @@ module.exports = function registerCapture(getWindow) {
   function end(session, error) {
     session.onReady?.(null, error || 'A captura terminou antes de começar')
     if (!alive(session)) return
+    log(`fim: ${error || 'fonte fechada'}${session.stderr ? ' | ' + session.stderr : ''}`)
     if (error) console.warn('[visor-capture]', error)
     try {
       send(session, 'capture:ended', error ? 'Falha na captura nativa' : null)
@@ -103,7 +123,22 @@ module.exports = function registerCapture(getWindow) {
       while (alive(session) && session.pending) {
         const data = session.pending
         session.pending = null
-        await forward(session, data)
+        try {
+          await forward(session, data)
+          session.failingSince = 0
+        } catch (error) {
+          if (!alive(session)) break
+          session.bridgeDrops++
+          const now = Date.now()
+          if (!session.failingSince) {
+            session.failingSince = now
+            log(`quadro nao entregue: ${error.message}`)
+          }
+          if (now - session.failingSince > FORWARD_GIVE_UP_MS) {
+            end(session, `renderer sem receber quadros: ${error.message}`)
+            break
+          }
+        }
       }
     } catch (error) {
       end(session, error.message)
@@ -119,7 +154,7 @@ module.exports = function registerCapture(getWindow) {
     const dimensions = presetArgs(preset)
     const session = {
       id, contents: event.sender, frame: event.senderFrame, child: null, stopped: false,
-      pending: null, forwarding: false, bridgeDrops: 0, stderr: '', onReady: null,
+      pending: null, forwarding: false, bridgeDrops: 0, failingSince: 0, stderr: '', onReady: null,
     }
     // Resolves when the helper has started WGC, or rejects with its own error.
     const ready = new Promise((resolve, reject) => {
@@ -172,6 +207,7 @@ module.exports = function registerCapture(getWindow) {
       })
       return await ready
     } catch (error) {
+      log(`inicio falhou: ${error.message}`)
       stop(session)
       throw error
     }

@@ -12,15 +12,26 @@ if (window.visor?.captureAvailable && !window[bridge]) {
   })
 }
 
+const START_TIMEOUT_MS = 10000
+// If the helper dies mid-broadcast (GPU reset, display mode change from a fullscreen
+// game, a stalled renderer), it is reopened on the same track: viewers keep the
+// connection and only see a short freeze. Give up only when the source is gone.
+const RETRY_DELAYS_MS = [300, 1500, 4000]
+const MAX_RESTARTS_PER_MIN = 5
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
 export async function captureNative(sourceId, preset) {
-  const id = crypto.randomUUID()
   const generator = new MediaStreamTrackGenerator({ kind: 'video' })
   const writer = generator.writable.getWriter()
+  let id = null
+  let current = preset
+  let started = false
   let closed = false
   let stats = null
   let pending = null
   let writing = false
   let writerDrops = 0
+  const restarts = []
   let resolveFirst, rejectFirst
   const firstFrame = new Promise((resolve, reject) => {
     resolveFirst = resolve
@@ -59,8 +70,55 @@ export async function captureNative(sourceId, preset) {
     pending = frame
     writeLatest()
   }
+
+  // Starts one helper session; resolves once WGC is running (or rejects with its error).
+  async function open() {
+    const next = crypto.randomUUID()
+    receivers.set(next, onFrame)
+    id = next
+    let timer
+    try {
+      await Promise.race([
+        window.visor.captureStart(next, sourceId, current),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('A captura nativa não respondeu')), START_TIMEOUT_MS) }),
+      ])
+    } catch (error) {
+      if (id === next) id = null
+      receivers.delete(next)
+      window.visor.captureStop(next).catch(() => {})
+      throw error
+    } finally {
+      clearTimeout(timer)
+    }
+    if (closed) window.visor.captureStop(next).catch(() => {})
+  }
+
+  async function recover(message) {
+    const now = Date.now()
+    while (restarts.length && now - restarts[0] > 60000) restarts.shift()
+    if (restarts.length >= MAX_RESTARTS_PER_MIN) return end(new Error(message || 'A captura nativa caiu repetidamente'))
+    restarts.push(now)
+    console.warn('[visor-capture] reabrindo:', message || 'fonte fechada')
+    let last = message
+    for (const delay of RETRY_DELAYS_MS) {
+      await sleep(delay)
+      if (closed) return
+      try {
+        await open()
+        return
+      } catch (error) {
+        last = error.message
+      }
+    }
+    end(new Error(last || 'A fonte de captura foi fechada'))
+  }
+
   const offEnd = window.visor.onCaptureEnd((session, message) => {
-    if (session === id) end(new Error(message || 'A fonte de captura foi fechada'))
+    if (closed || session !== id) return
+    receivers.delete(session)
+    id = null
+    if (!started) end(new Error(message || 'A fonte de captura foi fechada'))
+    else void recover(message)
   })
   const offStats = window.visor.onCaptureStats((session, sample) => {
     if (session === id) {
@@ -73,24 +131,19 @@ export async function captureNative(sourceId, preset) {
     if (closed) return
     closed = true
     clearTimeout(timeout)
-    receivers.delete(id)
+    if (id) receivers.delete(id)
     offEnd()
     offStats()
     pending?.close()
     pending = null
     generator.stop()
     writer.abort().catch(() => {})
-    window.visor.captureStop(id).catch(() => {})
+    if (id) window.visor.captureStop(id).catch(() => {})
   }
 
-  receivers.set(id, onFrame)
   firstFrame.catch(() => {})
   try {
-    // The helper answers once WGC is running (or with its own error).
-    await Promise.race([
-      window.visor.captureStart(id, sourceId, preset),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('A captura nativa não respondeu')), 10000)),
-    ])
+    await open()
     // A window may be minimized or paused (a fullscreen game after alt-tab): WGC
     // only delivers frames once it is shown again, so start without waiting.
     if (!sourceId.startsWith('window:')) await firstFrame
@@ -100,11 +153,15 @@ export async function captureNative(sourceId, preset) {
   } finally {
     clearTimeout(timeout)
   }
+  started = true
 
   return {
     track: generator,
     stop: close,
-    setPreset: (next) => window.visor.capturePreset(id, next),
+    setPreset: (next) => {
+      current = next
+      return id ? window.visor.capturePreset(id, next) : Promise.resolve()
+    },
     getStats: () => stats,
   }
 }

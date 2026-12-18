@@ -1,7 +1,7 @@
 # AGENTS.md — Visor (gta-screen)
 
 Guia de continuidade para agentes (Codex, Claude Code). Leia isto inteiro antes de mexer no projeto.
-Ultima atualizacao: 2026-12-11, versao 1.27.0 (contas reais: e-mail confirmado + senha de 8+).
+Ultima atualizacao: 2026-12-18, versao 1.27.1 (captura Rust nao derruba mais a transmissao).
 Ao terminar uma sessao de trabalho, atualize a secao "Estado atual".
 
 ## O que e
@@ -387,6 +387,26 @@ npx vercel deploy --prod --yes   # opcional: push em main ja publica
 - Envs: `.env.local` (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VERCEL_OIDC_TOKEN). Nao commitar.
 
 ## Estado atual
+
+1.27.1 — captura Rust que nao derruba a transmissao (2026-12-18):
+- Relato: transmitindo pelo motor Rust, "toda hora cai como se eu tivesse parado de transmitir".
+- Causa confirmada: `sharedTexture.sendSharedTexture` (main -> renderer) tem timeout fixo de 1000 ms. Qualquer travada
+  de ~1 s do renderer (jogo pesando, alt-tab, GC) rejeitava o envio de UM quadro e `capture.cjs` encerrava a sessao ->
+  track `ended` -> `stopScreen()`. Qualquer erro passageiro do helper (saida com codigo 1, `Closed` do item) fazia o mesmo.
+- `electron/capture.cjs`: falha ao entregar um quadro so descarta aquele quadro (conta em `bridgeDrops`); a sessao so
+  termina apos 8 s seguidos sem entregar nada (`FORWARD_GIVE_UP_MS`). Log em `userData/capture.log` (256 KB, gira para
+  `.old`): fim da sessao com stderr do helper, primeiro quadro nao entregue, inicio que falhou. Primeiro lugar a olhar
+  quando alguem relatar queda.
+- `src/lib/nativeCapture.js`: se o helper cai depois de iniciada, reabre a captura na MESMA track
+  (`MediaStreamTrackGenerator` continua; os espectadores so veem a imagem parar um instante, sem renegociar). Tentativas
+  apos 0,3 / 1,5 / 4 s; no maximo 5 reaberturas por minuto; fonte que sumiu (janela fechada = "Fonte indisponível")
+  encerra de verdade (~8 s). `setPreset` guarda o preset atual para as reaberturas.
+- QA (Electron dev, CDP, captura real da tela 1280x720 30 fps): matar `visor-capture.exe` -> track segue `live`, quadros
+  voltam em <1 s; travar o renderer 2,5 s -> log "transfer shared texture timed out after 1000ms" e a track segue; parar
+  encerra o helper; janela capturada fechada encerra a track apos 3 tentativas. `npm test` passou.
+  Nao verificado: partida real com jogo, espectador remoto durante a reabertura.
+- Cuidado em QA: o Bloco de Notas do Windows 11 e um processo so; `taskkill /IM Notepad.exe` fecha as abas do usuario.
+  Use outra janela de teste ou mate pelo PID.
 
 1.27.0 — contas reais com e-mail e senha (2026-12-11). Ver "Contas e e-mail (1.27.0)".
 - Producao: migracoes `real_accounts` e `close_legacy_signup` aplicadas, `config push` (confirmacao ligada, minimo 8,
