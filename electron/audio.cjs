@@ -63,21 +63,25 @@ function start(sender, id, pid, exclude) {
   }
   captures.set(id, child)
   let rest = Buffer.alloc(0)
+  // Encerrado por stop() ou substituido por outro de mesmo id: a saida nao interessa a mais ninguem.
+  const ended = (code) => {
+    if (captures.get(id) !== child) return
+    captures.delete(id)
+    if (!sender.isDestroyed()) sender.send('audio:end', id, code)
+  }
   child.on('error', (err) => {
     console.warn('[visor-audio] erro no processo:', err.message)
-    if (captures.get(id) === child) captures.delete(id)
-    if (!sender.isDestroyed()) sender.send('audio:end', id, -1)
+    ended(-1)
   })
   child.stdout?.on('data', (chunk) => {
     const buf = rest.length ? Buffer.concat([rest, chunk]) : chunk
     const usable = buf.length - (buf.length % 8) // 8 bytes = 1 frame estereo float32
     rest = buf.subarray(usable)
-    if (usable && !sender.isDestroyed()) sender.send('audio:data', id, buf.subarray(0, usable))
+    if (usable && captures.get(id) === child && !sender.isDestroyed()) sender.send('audio:data', id, buf.subarray(0, usable))
   })
   child.stderr?.on('data', (d) => console.warn('[visor-audio]', d.toString().trim()))
   child.on('exit', (code) => {
-    if (captures.get(id) === child) captures.delete(id)
-    if (!sender.isDestroyed()) sender.send('audio:end', id, code)
+    ended(code)
   })
   return true
 }

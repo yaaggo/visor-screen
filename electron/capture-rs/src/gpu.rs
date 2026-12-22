@@ -78,6 +78,14 @@ pub struct PublishedFrame {
     pub size: Size,
 }
 
+pub enum Publish {
+    Frame(PublishedFrame),
+    /// Every texture is still in use by the browser.
+    Busy,
+    /// The GPU did not finish the copy in time.
+    Stalled,
+}
+
 pub struct Gpu {
     pub device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -146,7 +154,7 @@ impl Gpu {
         source: &ID3D11Texture2D,
         input: Size,
         preset: Preset,
-    ) -> Result<Option<PublishedFrame>> {
+    ) -> Result<Publish> {
         let output = fit(input, preset);
         let Some((id, slot)) = self
             .slots
@@ -154,7 +162,7 @@ impl Gpu {
             .enumerate()
             .find(|(_, slot)| slot.as_ref().is_none_or(|slot| !slot.busy))
         else {
-            return Ok(None);
+            return Ok(Publish::Busy);
         };
         if slot.as_ref().is_none_or(|slot| slot.size != output) {
             *slot = Some(Slot::new(&self.device, &self.parent, output)?);
@@ -190,13 +198,13 @@ impl Gpu {
                     break;
                 }
                 if Instant::now() >= deadline {
-                    return Err("cópia D3D11 não concluiu".into());
+                    return Ok(Publish::Stalled);
                 }
                 thread::sleep(Duration::from_micros(250));
             }
         }
         slot.busy = true;
-        Ok(Some(PublishedFrame {
+        Ok(Publish::Frame(PublishedFrame {
             slot: id,
             handle: slot.handle.value.0 as usize,
             size: output,

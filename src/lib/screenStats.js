@@ -59,6 +59,7 @@ export function readOutboundVideo(report, previous) {
     fps: rate(stat, prior, 'framesSent', 1000),
     kbps: rate(stat, prior, 'bytesSent', 8),
     height: stat.frameHeight,
+    sourceHeight: source?.height,
     encodeMs: averageMs(stat, prior, 'totalEncodeTime', 'framesEncoded'),
     sendQueueMs: averageMs(stat, prior, 'totalPacketSendDelay', 'packetsSent'),
     encoder: stat.encoderImplementation,

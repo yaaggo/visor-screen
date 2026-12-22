@@ -72,7 +72,7 @@
 body.rc-open { overscroll-behavior:none }
 .rc-session { position:fixed; inset:0; z-index:70; background:#000; overflow:hidden; touch-action:none; animation:rc-fade var(--t-med) ease both;
   --pad:env(safe-area-inset-bottom) }
-.rc-stage { position:absolute; inset:0; overflow:hidden; touch-action:none; outline:none; cursor:default }
+.rc-stage { position:absolute; inset:0; isolation:isolate; overflow:hidden; touch-action:none; outline:none; cursor:default }
 .rc-stage.mode-mouse { cursor:none }
 .rc-view { position:absolute; inset:0; transform-origin:0 0; will-change:transform }
 .rc-view video, .rc-view canvas { width:100%; height:100%; object-fit:contain; display:block; pointer-events:none }
@@ -83,6 +83,8 @@ body.rc-open { overscroll-behavior:none }
 .rc-cursor { position:absolute; left:0; top:0; width:24px; height:24px; pointer-events:none; opacity:0; z-index:2; will-change:transform; filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.45)) }
 .rc-cursor path { fill:#fff; stroke:#000; stroke-width:1.2; stroke-linejoin:round }
 .rc-wait { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:var(--muted) }
+/* Reconectando: a ultima imagem fica por baixo, escurecida */
+.rc-wait.is-over { z-index:3; background:#000a; color:var(--text); animation:rc-fade var(--t-med) ease both }
 
 /* Textarea fora da tela: recebe o teclado virtual (IME) e repassa como texto */
 .rc-kbd { position:fixed; left:0; bottom:0; width:1px; height:1px; opacity:0; border:0; padding:0; resize:none; font-size:16px; pointer-events:none }

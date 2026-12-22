@@ -1,7 +1,8 @@
 // Sala de tela: presenca + sinalizacao WebRTC via Supabase Realtime (broadcast).
 // Topologia: malha 1 -> N. Quem transmite abre um RTCPeerConnection por espectador.
 // Fluxo: espectador envia `request` -> transmissor responde `offer` -> espectador `answer` -> `ice` dos dois lados.
-import { getPreset, mungeAnswer, tuneSender, tuneSide, videoConstraints } from './quality.js'
+import { MOBILE_BITRATE, getPreset, mungeAnswer, preferCodecs, tuneSender, tuneSide, videoConstraints } from './quality.js'
+import { Adapter } from './adapt.js'
 import { deviceKind, presencePublisher } from './presence.js'
 import { API_BASE } from './env.js'
 import { createIceLoader } from './ice.js'
@@ -12,6 +13,8 @@ const loadIce = createIceLoader(`${API_BASE}/api/turn`)
 
 const uid = () => Math.random().toString(36).slice(2, 10)
 const GONE_MS = 15000
+const WATCH_MS = 9000
+const WATCH_TRIES = 6 // pedidos seguidos sem conectar antes de desistir de uma transmissao
 
 export class ScreenRoom {
   constructor({ supabase, roomId, me, onChange }) {
@@ -337,16 +340,29 @@ export class ScreenRoom {
   async tunePc(pc) {
     const t = pc.slots
     if (!t) return
-    if (t.screen.track) await tuneSender(t.screen, this.preset, this.bitrate, true)
+    // Celular assistindo: teto proprio e degrau conforme a banda dele (adaptMobile), sem mexer nos outros espectadores.
+    const bitrate = pc.adapter ? Math.min(this.bitrate, MOBILE_BITRATE) : this.bitrate
+    if (t.screen.track) await tuneSender(t.screen, this.preset, bitrate, pc.adapter?.tier, pc.sourceHeight)
     if (t.cam.track) {
       if (this.local) await tuneSide(t.cam, t.cam.track)
-      else await tuneSender(t.cam, this.preset, this.bitrate, true)
+      else await tuneSender(t.cam, this.preset, bitrate, pc.adapter?.tier, pc.sourceHeight)
     }
     for (const a of [t.screenAudio, t.camAudio]) if (a.track) await tuneSender(a, this.preset, this.bitrate)
   }
 
   async retune() {
-    for (const pc of this.out.values()) await this.tunePc(pc)
+    for (const pc of this.out.values()) {
+      pc.adapter?.configure(this.mobileLimits())
+      await this.tunePc(pc)
+    }
+  }
+
+  mobileLimits() { return { height: this.preset.height, fps: this.preset.fps, bitrate: Math.min(this.bitrate, MOBILE_BITRATE) } }
+
+  adaptMobile(pc, sample) {
+    if (!pc.adapter || !sample) return
+    pc.sourceHeight = sample.sourceHeight ?? pc.sourceHeight
+    if (pc.adapter.update({ available: sample.uplink, sent: (sample.kbps ?? 0) * 1000, limit: sample.limit, capture: sample.capture, fps: sample.fps })) void this.tunePc(pc)
   }
 
   slotState() { return { screen: !!this.local, cam: !!this.cam, camFlip: this.camFlip } }
@@ -382,6 +398,7 @@ export class ScreenRoom {
     const pc = new RTCPeerConnection({ iceServers: this.ice })
     pc.sid = sid
     pc.pendingIce = []
+    if (this.peers.find((p) => p.id === viewerId)?.device === 'mobile') pc.adapter = new Adapter(this.mobileLimits())
     this.out.set(viewerId, pc)
     if (!this.ice) {
       const iceServers = await loadIce()
@@ -440,7 +457,7 @@ export class ScreenRoom {
 
   // ---------- espectador ----------
 
-  watch(id, preview = false, peerHint = null) {
+  watch(id, preview = false, peerHint = null, tries = 1) {
     const peer = this.peers.find((p) => p.id === id && p.sharing) ?? (peerHint?.sharing ? peerHint : null)
     if (!peer || id === this.me.id || this.closed) return
     const current = this.inputs.get(id)
@@ -457,10 +474,13 @@ export class ScreenRoom {
     const retry = () => {
       if (this.inputs.get(id) !== input || input.pc?.connectionState === 'connected') return
       this.stopWatching(id)
-      this.watch(id, input.preview)
+      if (input.tries >= WATCH_TRIES) return
+      // Quem transmite pode ter sumido da presenca por instantes (canal reabrindo): sem a dica a carta sairia da mesa.
+      this.watch(id, input.preview, { id, sharing: true, shareId: input.shareId }, input.tries + 1)
     }
+    input.tries = tries
     input.retry = retry
-    input.timer = setTimeout(retry, 9000)
+    input.timer = setTimeout(retry, WATCH_MS)
     this.send(id, 'request', { sid: input.sid })
     if (!preview) this.track()
     this.emit()
@@ -516,7 +536,7 @@ export class ScreenRoom {
     pc.onicecandidate = (e) => e.candidate && this.send(from, 'ice', { sid, candidate: e.candidate.toJSON(), dir: 'up' })
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed') input.retry()
-      if (pc.connectionState === 'connected') clearTimeout(input.timer)
+      if (pc.connectionState === 'connected') { clearTimeout(input.timer); input.tries = 0 }
     }
     await pc.setRemoteDescription(sdp)
     for (const c of input.candidates.splice(0)) await pc.addIceCandidate(c).catch(() => {})
@@ -547,7 +567,7 @@ export class ScreenRoom {
       if (type === 'answer') {
         const pc = this.out.get(from)
         if (pc?.sid === sid && pc.signalingState === 'have-local-offer') {
-          await pc.setRemoteDescription({ type: sdp.type, sdp: mungeAnswer(sdp.sdp, this.bitrate) })
+          await pc.setRemoteDescription({ type: sdp.type, sdp: mungeAnswer(sdp.sdp, this.bitrate, !!pc.adapter) })
           for (const c of pc.pendingIce.splice(0)) await pc.addIceCandidate(c).catch(() => {})
           await this.retune()
         }
@@ -604,6 +624,7 @@ export class ScreenRoom {
           if (this.out.get(id) !== pc) return []
           const sample = readOutboundVideo(...samples[i + 1])
           if (!sample) return []
+          this.adaptMobile(pc, sample)
           return [{ ...sample, id, name: this.peers.find((p) => p.id === id)?.name ?? '?' }]
         })
         const estimates = viewers.map((v) => v.uplink).filter((bps) => bps > 0)
@@ -639,25 +660,5 @@ export class ScreenRoom {
     clearInterval(this.statsTimer)
     clearInterval(this.watchdog)
     if (this.channel) this.supabase.removeChannel(this.channel)
-  }
-}
-
-// Prioriza H264 (encoder de hardware: sustentou ~45 Mbps 1080p60 em teste), depois VP9, AV1, VP8.
-// VP8/VP9 por software travaram em ~13 Mbps com reducao de resolucao.
-function preferCodecs(transceiver) {
-  if (!transceiver?.setCodecPreferences || !RTCRtpSender.getCapabilities) return
-  const codecs = RTCRtpSender.getCapabilities('video')?.codecs ?? []
-  const rank = (c) => {
-    const m = c.mimeType.toLowerCase()
-    if (m === 'video/h264') return 0
-    if (m === 'video/vp9') return 1
-    if (m === 'video/av1') return 2
-    if (m === 'video/vp8') return 3
-    return 4
-  }
-  try {
-    transceiver.setCodecPreferences([...codecs].sort((a, b) => rank(a) - rank(b)))
-  } catch {
-    /* navegador sem suporte */
   }
 }

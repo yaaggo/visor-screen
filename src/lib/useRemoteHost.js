@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { supabase } from './supabase.js'
 import { remoteAllowed } from './remoteUsers.js'
 
 // Este PC recebendo controle remoto (desktop, conta liberada, "Permitir" ligado). Vive no App, acima do Shell:
@@ -26,9 +25,9 @@ export function useRemoteHost(profile) {
   useEffect(() => {
     if (!can || !available || !enabled) { setSnap(null); return }
     let host = null, alive = true
-    import('./remote.js').then(({ RemoteHost }) => {
+    import('./remote/host.js').then(({ RemoteHost }) => {
       if (!alive) return
-      host = ref.current = new RemoteHost({ supabase, uid: profile.id, onChange: setSnap })
+      host = ref.current = new RemoteHost({ uid: profile.id, onChange: setSnap })
       host.start()
     })
     return () => { alive = false; host?.stop(); ref.current = null }
@@ -39,6 +38,6 @@ export function useRemoteHost(profile) {
     approve: () => ref.current?.approve(),
     deny: () => ref.current?.deny(),
     forget: device => ref.current?.forget(device),
-    end: () => ref.current?.end('bye'),
+    end: () => ref.current?.end('bye', 'user'),
   }
 }

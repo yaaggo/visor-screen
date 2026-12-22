@@ -1,4 +1,4 @@
-// Modo em segundo plano do controle remoto (so a conta liberada; ver AGENTS.md > "Controle remoto").
+// Modo em segundo plano do controle remoto (so a conta liberada; ver docs/controle-remoto.md).
 // Com "Permitir controle" ligado: o Visor inicia com o Windows escondido, fica no icone da bandeja, fechar a
 // janela so esconde (o renderer volta ao modo so-host e solta a sala) e o Windows nao suspende o PC.
 // O estado fica em userData/background.json para o processo principal saber na partida, antes do renderer.

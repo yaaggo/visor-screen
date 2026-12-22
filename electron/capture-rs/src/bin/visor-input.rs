@@ -6,12 +6,17 @@
 //   wheel DY DX      roda vertical/horizontal em unidades de WHEEL_DELTA (120 = um degrau)
 //   key VK D         tecla virtual VK, D = 1 aperta / 0 solta
 //   text TEXTO       digita o texto (KEYEVENTF_UNICODE), sem quebras de linha
+//   wake             acorda o monitor (movimento nulo do mouse), sem deslocar o cursor
+//   border X Y W H   luz branca nas bordas do monitor controlado, fora da captura (pixels fisicos); sem valores, some
 //   lock             bloqueia o Windows
 //   release          solta tudo o que estiver apertado (fim da sessao)
 //   watch 1|0        liga/desliga o relato do cursor no stdout: "c X Y FORMA" (pixels fisicos), so quando muda.
 //                    O controle desenha o cursor localmente (a captura vai sem ele): bem menos atraso.
 // Tambem solta tudo ao fechar o stdin. Nao injeta na area de trabalho segura (UAC, tela de bloqueio)
 // nem em janelas elevadas: limite do Windows (UIPI) para processos sem privilegio.
+#[path = "../border.rs"]
+mod border;
+
 use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use std::mem::size_of;
@@ -223,6 +228,11 @@ fn main() {
                 }
             }
             "text" => text(rest),
+            "border" => {
+                let n: Vec<i32> = parts.filter_map(|p| p.parse().ok()).collect();
+                border::set(if let [x, y, w, h] = n[..] { Some((x, y, w, h)) } else { None });
+            }
+            "wake" => send(&[mouse(MOUSEEVENTF_MOVE, 1, 0, 0), mouse(MOUSEEVENTF_MOVE, -1, 0, 0)]),
             "lock" => unsafe {
                 release(&mut state);
                 let _ = LockWorkStation();

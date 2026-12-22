@@ -268,7 +268,13 @@ static int cmdCapture(DWORD pid, bool exclude) {
   for (;;) {
     WaitForSingleObject(ev, 200);
     UINT32 packet = 0;
-    while (SUCCEEDED(cap->GetNextPacketSize(&packet)) && packet > 0) {
+    for (;;) {
+      hr = cap->GetNextPacketSize(&packet);
+      if (FAILED(hr)) {  // dispositivo invalidado: sai para o app abrir de novo (antes ficava mudo para sempre)
+        fprintf(stderr, "packet 0x%08lx\n", hr);
+        return 5;
+      }
+      if (!packet) break;
       BYTE* data = nullptr;
       UINT32 frames = 0;
       DWORD f = 0;

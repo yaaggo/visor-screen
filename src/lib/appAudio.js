@@ -43,8 +43,15 @@ class PcmPlayer extends AudioWorkletProcessor {
 registerProcessor('pcm-player', PcmPlayer)
 `
 
+const MAX_RESTARTS = 5 // por alvo, por minuto
+
 export class AppAudioMixer {
   constructor(initialGain = 1) {
+    // Ids so deste mixer: a transmissao, o replay e o controle remoto podem capturar o mesmo alvo ao mesmo tempo.
+    this.scope = Math.random().toString(36).slice(2, 8)
+    this.wanted = new Map()
+    this.restarts = new Map()
+    this.closed = false
     this.ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
     this.dest = this.ctx.createMediaStreamDestination()
     this.dest.channelCount = 2
@@ -59,7 +66,8 @@ export class AppAudioMixer {
     this.gainNode.connect(this.limiter)
     this.limiter.connect(this.dest)
     this.nodes = new Map() // id -> AudioWorkletNode
-    this.ready = this.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })))
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }))
+    this.ready = this.ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url))
     this.offData = window.visor.onAudio((id, chunk) => {
       const node = this.nodes.get(id)
       if (!node) return
@@ -68,7 +76,7 @@ export class AppAudioMixer {
       new Uint8Array(f32.buffer).set(bytes)
       node.port.postMessage(f32, [f32.buffer])
     })
-    this.offEnd = window.visor.onAudioEnd((id) => this.detach(id))
+    this.offEnd = window.visor.onAudioEnd((id) => this.onEnd(id))
     this.track.contentHint = 'music'
   }
 
@@ -89,15 +97,35 @@ export class AppAudioMixer {
   async set(targets) {
     await this.ready
     if (this.ctx.state === 'suspended') await this.ctx.resume()
-    const want = new Map(targets.map((t) => [`${t.exclude ? 'x' : 'p'}${t.pid}`, t]))
+    if (this.closed) return
+    const want = this.wanted = new Map(targets.map((t) => [`${this.scope}:${t.exclude ? 'x' : 'p'}${t.pid}`, t]))
     for (const id of this.ids) if (!want.has(id)) this.detach(id)
     for (const [id, t] of want) {
       if (this.nodes.has(id)) continue
-      const node = new AudioWorkletNode(this.ctx, 'pcm-player', { numberOfInputs: 0, outputChannelCount: [2] })
-      node.connect(this.gainNode)
-      this.nodes.set(id, node)
-      await window.visor.audioStart(id, t.pid, !!t.exclude)
+      await this.attach(id, t)
+      if (this.closed || this.wanted !== want) return // outra chamada mais nova assumiu
     }
+  }
+
+  async attach(id, t) {
+    const node = new AudioWorkletNode(this.ctx, 'pcm-player', { numberOfInputs: 0, outputChannelCount: [2] })
+    node.connect(this.gainNode)
+    this.nodes.set(id, node)
+    await window.visor.audioStart(id, t.pid, !!t.exclude)
+  }
+
+  // O helper caiu com o alvo ainda na lista (ex.: dispositivo de saida trocado): religa em vez de ficar mudo.
+  onEnd(id) {
+    if (!this.nodes.has(id)) return
+    this.detach(id)
+    const now = Date.now()
+    const recent = (this.restarts.get(id) ?? []).filter((at) => now - at < 60000)
+    if (recent.length >= MAX_RESTARTS) return
+    this.restarts.set(id, [...recent, now])
+    setTimeout(() => {
+      const target = this.wanted.get(id)
+      if (!this.closed && target && !this.nodes.has(id)) this.attach(id, target).catch(() => {})
+    }, 400 * (recent.length + 1))
   }
 
   detach(id) {
@@ -109,6 +137,8 @@ export class AppAudioMixer {
   }
 
   close() {
+    if (this.closed) return
+    this.closed = true
     for (const id of this.ids) this.detach(id)
     this.offData()
     this.offEnd()

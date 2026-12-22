@@ -103,7 +103,13 @@ export class VoiceMesh {
         if (!prev || prev.mic !== !!mic || prev.muted !== !!muted) this.emit()
         return
       }
-      if (type === 'need') return this.connect(from)
+      if (type === 'need') {
+        // So pede quem nao tem conexao: a que restou aqui morreu do outro lado (menos uma oferta que acabou de sair).
+        const stale = this.links.get(from)
+        if (stale && Date.now() - stale.at < 3000) return
+        this.drop(from)
+        return this.connect(from)
+      }
       if (type === 'offer') return await this.accept(from, sid, sdp)
       const link = this.links.get(from)
       if (link?.sid !== sid) return
@@ -124,7 +130,7 @@ export class VoiceMesh {
 
   connect(peer) {
     if (this.closed || peer === this.me || this.links.has(peer)) return
-    if (this.me < peer) return void this.offer(peer)
+    if (this.me < peer) return void this.offer(peer).catch((err) => { console.warn('[voice] offer', err); this.drop(peer); this.retry(peer) })
     const now = Date.now()
     if (now - (this.asked.get(peer) ?? 0) < 4000) return
     this.asked.set(peer, now)
@@ -133,7 +139,7 @@ export class VoiceMesh {
 
   open(peer, sid) {
     const pc = new RTCPeerConnection()
-    const link = { pc, sid, pending: [], stream: null, audio: null, timer: 0 }
+    const link = { pc, sid, pending: [], stream: null, audio: null, timer: 0, at: Date.now() }
     this.links.set(peer, link)
     pc.onicecandidate = (e) => e.candidate && this.send(peer, 'ice', { sid, candidate: e.candidate.toJSON() })
     pc.ontrack = (e) => {
@@ -195,8 +201,11 @@ export class VoiceMesh {
   retry(peer) {
     setTimeout(() => {
       if (this.closed || !this.present.has(peer)) return
-      if (this.mic || this.states.get(peer)?.mic) this.connect(peer)
-    }, 3000)
+      if (!this.mic && !this.states.get(peer)?.mic) return
+      this.connect(peer)
+      // O pedido ('need') pode se perder com o canal reabrindo: confere de novo ate haver conexao.
+      if (!this.links.has(peer)) this.retry(peer)
+    }, 4500)
   }
 
   drop(peer) {

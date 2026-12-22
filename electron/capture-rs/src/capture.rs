@@ -1,4 +1,4 @@
-use crate::{Command, Preset, Result, gpu::Gpu};
+use crate::{Command, Preset, Result, gpu::{Gpu, Publish}};
 use std::{
     io::{self, Write},
     sync::{
@@ -42,7 +42,16 @@ use windows::{
 /// Cleared by the `nocursor` argument (remote control draws its own cursor).
 pub static CAPTURE_CURSOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
-const FRAME_BUFFERS: i32 = 2;
+/// One surface is kept for refreshes, one waits for its turn, one receives the next frame.
+const FRAME_BUFFERS: i32 = 3;
+/// WGC delivers nothing while the source is still, but a new viewer, a lost packet or a
+/// quality change needs a frame to encode. The last surface is published again: often at
+/// first, so the encoder sharpens the picture, then at a slow heartbeat.
+const SETTLE: Duration = Duration::from_millis(1500);
+const REFRESH_SETTLING: Duration = Duration::from_millis(100);
+const REFRESH_IDLE: Duration = Duration::from_millis(500);
+/// A saturated GPU (heavy game) delays copies. Skip those frames; give up after this many in a row.
+const MAX_STALLS: u32 = 40;
 
 pub enum Target {
     Window(usize),
@@ -167,6 +176,10 @@ pub fn run(
     let mut deadline = epoch;
     let mut clock_offset = None;
     let mut latest: Option<Direct3D11CaptureFrame> = None;
+    let mut held: Option<Direct3D11CaptureFrame> = None;
+    let mut changed_at = Instant::now();
+    let mut published_at = Instant::now();
+    let mut stalls = 0;
     let mut counts = Counts::default();
     let mut sample_time = Instant::now();
     let mut stdout = io::stdout().lock();
@@ -176,15 +189,21 @@ pub fn run(
     let result = (|| -> Result<()> {
         loop {
             if Instant::now() >= deadline {
-                if let Some(frame) = latest.take() {
+                let fresh = latest.is_some();
+                if fresh {
+                    held = latest.take();
+                    changed_at = Instant::now();
+                }
+                let refresh = if changed_at.elapsed() < SETTLE { REFRESH_SETTLING } else { REFRESH_IDLE };
+                if let Some(frame) = held.as_ref().filter(|_| fresh || published_at.elapsed() >= refresh) {
                     let resized = frame.ContentSize()?;
                     // Keep the system media clock used for A/V synchronization.
                     let elapsed = deadline.duration_since(epoch).as_micros() as i64;
                     let source_time = frame.SystemRelativeTime()?.Duration / 10;
                     let timestamp = elapsed + *clock_offset.get_or_insert(source_time - elapsed);
                     if resized.Width >= 2 && resized.Height >= 2 {
-                        match publish(&mut gpu, &frame, resized, preset)? {
-                            Some(output) => {
+                        match publish(&mut gpu, frame, resized, preset)? {
+                            Publish::Frame(output) => {
                                 writeln!(
                                     stdout,
                                     "{{\"type\":\"frame\",\"slot\":{},\"handle\":\"{:x}\",\"width\":{},\"height\":{},\"timestamp\":{timestamp}}}",
@@ -192,11 +211,20 @@ pub fn run(
                                 )?;
                                 stdout.flush()?;
                                 counts.sent += 1;
+                                published_at = Instant::now();
+                                stalls = 0;
                             }
-                            None => counts.busy += 1,
+                            Publish::Busy => counts.busy += 1,
+                            Publish::Stalled => {
+                                counts.busy += 1;
+                                stalls += 1;
+                                if stalls >= MAX_STALLS {
+                                    return Err("a GPU parou de concluir as cópias".into());
+                                }
+                            }
                         }
                         if resized != size {
-                            drop(frame);
+                            held = None;
                             pool.Recreate(&device, FORMAT, FRAME_BUFFERS, resized)?;
                             size = resized;
                         }
@@ -220,8 +248,13 @@ pub fn run(
                 }
                 Ok(Command::Release(slot)) => gpu.release(slot),
                 Ok(Command::Preset(new_preset)) => {
-                    preset = new_preset;
-                    deadline = Instant::now();
+                    if preset != new_preset {
+                        preset = new_preset;
+                        deadline = Instant::now();
+                        // Republish a still source at the new size right away.
+                        changed_at = deadline;
+                        published_at = epoch;
+                    }
                 }
                 Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -257,7 +290,7 @@ fn publish(
     frame: &Direct3D11CaptureFrame,
     size: SizeInt32,
     preset: Preset,
-) -> Result<Option<crate::gpu::PublishedFrame>> {
+) -> Result<Publish> {
     let surface: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
     let texture: ID3D11Texture2D = unsafe { surface.GetInterface()? };
     let mut desc = D3D11_TEXTURE2D_DESC::default();

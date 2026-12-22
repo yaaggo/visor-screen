@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import electron from 'electron'
 import { build, createServer } from 'vite'
 
+// Uma parte so: node tests/browser/run.mjs <app|chat|touch|peers|remote>
 const profile = await mkdtemp(path.join(os.tmpdir(), 'visor-regression-'))
 const user = { id: '6647a0c0-df42-43f3-9e35-e92d92d45dfe', email: 'qa@example.invalid', aud: 'authenticated' }
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -61,12 +62,14 @@ try {
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify('http://127.0.0.1:1'),
       'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify('qa'),
     },
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, hmr: false, ws: false },
+    // Tudo pre-empacotado antes de abrir a janela: descobrir uma dependencia no meio recarregaria a pagina do teste.
+    optimizeDeps: { include: ['react', 'react-dom', 'react-dom/client', 'react/jsx-dev-runtime', '@supabase/supabase-js', 'lucide-react'] },
     logLevel: 'error',
   })
   console.log('QA local em', base)
   const child = spawn(electron, [runner], {
-    env: { ...process.env, VISOR_QA_URL: base, VISOR_QA_PROFILE: profile, VISOR_QA_BUILD:output },
+    env: { ...process.env, VISOR_QA_URL: base, VISOR_QA_PROFILE: profile, VISOR_QA_BUILD:output, VISOR_QA_PART: process.argv[2] ?? '' },
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   })
   child.stdout.pipe(process.stdout)

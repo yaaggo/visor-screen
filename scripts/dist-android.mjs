@@ -1,5 +1,5 @@
 // Gera o APK assinado do Visor Android: build web -> cap sync -> gradle assembleRelease -> release/Visor-<versao>.apk
-// Requer JDK 21 e Android SDK (platform 36). Chave em ~/.visor-android/keystore.properties (ver AGENTS.md > "Android").
+// Requer JDK 21 e Android SDK (platform 36). Chave em ~/.visor-android/keystore.properties (ver docs/publicacao.md).
 import { execSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import os from 'node:os'

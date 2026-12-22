@@ -22,7 +22,11 @@ function open(topic, t) {
     if (t.ch !== ch) return
     const state = ch.presenceState()
     for (const user of t.users) user.onSync?.(state)
-  }).subscribe(status => {
+  })
+  for (const event of t.events) ch.on('broadcast', { event }, ({ payload }) => {
+    if (t.ch === ch) for (const user of [...t.users]) user.onBroadcast?.(payload, event)
+  })
+  ch.subscribe(status => {
     if (t.ch !== ch) return
     t.status = status
     for (const user of t.users) user.onStatus?.(status)
@@ -43,11 +47,12 @@ function close(topic, t) {
   if (ch) supabase.removeChannel(ch)
 }
 
-export function acquireTopic(topic, { onSync, onStatus } = {}) {
+// events: broadcasts ouvidos no topico (o primeiro usuario define; todos os usuarios de um topico pedem os mesmos).
+export function acquireTopic(topic, { onSync, onStatus, onBroadcast, events = [] } = {}) {
   let t = topics.get(topic)
-  if (!t) { t = { users: new Set(), ch: null, status: null, timer: 0, wait: 0 }; topics.set(topic, t) }
+  if (!t) { t = { users: new Set(), events, ch: null, status: null, timer: 0, wait: 0 }; topics.set(topic, t) }
   clearTimeout(t.timer)
-  const user = { onSync, onStatus }
+  const user = { onSync, onStatus, onBroadcast }
   t.users.add(user)
   if (!t.ch && !t.wait) open(topic, t)
   else if (t.status === 'SUBSCRIBED') queueMicrotask(() => {
@@ -57,11 +62,23 @@ export function acquireTopic(topic, { onSync, onStatus } = {}) {
   })
   return {
     get channel() { return t.ch },
+    get status() { return t.status },
     release() {
       if (!t.users.delete(user)) return
       if (!t.users.size) t.timer = setTimeout(() => close(topic, t), 1500)
     },
   }
+}
+
+// O celular volta do bloqueio (ou troca Wi-Fi por 4G) com um socket que parece aberto, mas esta morto: o batimento
+// normal so descobre em ate 60 s. Manda um batimento agora e, sem resposta em 2,5 s, forca a reconexao (no SDK, um
+// segundo sendHeartbeat com o anterior pendente derruba e reabre o socket; os canais reentram sozinhos).
+export function wakeRealtime(client = supabase) {
+  const rt = client.realtime
+  if (!rt?.isConnected?.()) return
+  if (!rt.pendingHeartbeatRef) rt.sendHeartbeat()
+  const ref = rt.pendingHeartbeatRef
+  setTimeout(() => { if (ref && rt.pendingHeartbeatRef === ref) rt.sendHeartbeat() }, 2500)
 }
 
 // Lista plana da presenca: uma entrada por meta, com a chave (instancia) em `id`.

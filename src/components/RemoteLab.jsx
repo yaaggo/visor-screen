@@ -1,6 +1,7 @@
 import './partStyles.js'
 import { useEffect, useRef, useState } from 'react'
-import { RemoteHost, createLocalBuses } from '../lib/remote.js'
+import { RemoteHost } from '../lib/remote/host.js'
+import { createLocalBuses } from '../lib/remote/bus.js'
 import RemotePage, { RemoteHostOverlay } from './RemotePage.jsx'
 
 // Pagina de teste do controle remoto (somente `npm run dev`, em #/remoto-teste, sem login):
@@ -81,17 +82,18 @@ export default function RemoteLab() {
   const hostRef = useRef(null)
   useEffect(() => {
     const desk = real ? null : fakeDesktop()
-    const host = new RemoteHost({ supabase: null, uid: 'lab', onChange: setSnap, bus: buses.host, ...(desk ? { api: desk.api, capture: desk.capture } : {}) })
+    const host = new RemoteHost({ uid: 'lab', onChange: setSnap, bus: buses.host, ...(desk ? { api: desk.api, capture: desk.capture } : {}) })
     hostRef.current = host
     window.__remoteHost = host
     window.__remoteDesk = desk?.st
+    window.__remoteBuses = buses
     host.start()
     return () => { host.stop(); desk?.stop() }
   }, [buses, real])
   const host = {
     can: true, available: true, enabled: true, snap, setEnabled: () => {},
     approve: () => hostRef.current?.approve(), deny: () => hostRef.current?.deny(),
-    forget: (d) => hostRef.current?.forget(d), end: () => hostRef.current?.end('bye'),
+    forget: (d) => hostRef.current?.forget(d), end: () => hostRef.current?.end('bye', 'user'),
   }
   return <div style={{ position: 'fixed', inset: 0, display: 'grid' }}>
     <RemotePage profile={{ id: 'lab', username: 'yago' }} host={host} bus={buses.client} onBack={() => { location.hash = '#/' }}/>

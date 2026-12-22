@@ -1,8 +1,9 @@
-const { app, desktopCapturer, ipcMain, screen, sharedTexture } = require('electron')
+const { app, ipcMain, screen, sharedTexture } = require('electron')
 const { spawn } = require('node:child_process')
 const { appendFile, existsSync, rename, stat } = require('node:fs')
 const path = require('node:path')
 const { createInterface } = require('node:readline')
+const { screenSources } = require('./screens.cjs')
 
 const binary = () => app.isPackaged
   ? path.join(process.resourcesPath, 'bin', 'visor-capture.exe')
@@ -17,11 +18,10 @@ const presetArgs = (preset) => Object.keys(max).map((key) => {
 
 async function targetFor(id) {
   if (typeof id !== 'string' || !/^(screen|window):\d+:\d+$/.test(id)) throw new Error('Fonte inválida')
-  const kind = id.startsWith('screen:') ? 'screen' : 'window'
-  const sources = await desktopCapturer.getSources({ types: [kind], thumbnailSize: { width: 0, height: 0 } })
-  const source = sources.find((entry) => entry.id === id)
+  // The window id carries the HWND; the helper itself rejects one that no longer exists.
+  if (id.startsWith('window:')) return ['window', id.split(':')[1]]
+  const source = (await screenSources()).find((entry) => entry.id === id)
   if (!source) throw new Error('Fonte indisponível')
-  if (kind === 'window') return ['window', source.id.split(':')[1]]
 
   const display = screen.getAllDisplays().find((entry) => String(entry.id) === source.display_id)
   if (!display) throw new Error('Monitor indisponível')
@@ -49,6 +49,11 @@ function log(text) {
 // a single delivered frame.
 const FORWARD_GIVE_UP_MS = 8000
 
+// Frames the renderer received and has not released yet. Nothing downstream pushes back
+// (the track accepts every frame at once), so a slow encoder used to queue all eight
+// textures and show seconds-old frames. Beyond this, only the newest frame waits.
+const MAX_IN_FLIGHT = 4
+
 function alive(session) {
   return !session.stopped && !session.contents.isDestroyed() && !session.frame.isDestroyed()
 }
@@ -61,22 +66,30 @@ function command(session, text) {
   if (session.child?.stdin.writable) session.child.stdin.write(text + '\n')
 }
 
-async function forward(session, data) {
+async function forward(session, data, onRelease) {
   const { slot, handle, timestamp, width, height } = data
   const ntHandle = Buffer.alloc(8)
   ntHandle.writeBigUInt64LE(BigInt('0x' + handle))
-  const imported = sharedTexture.importSharedTexture({
-    textureInfo: {
-      pixelFormat: 'bgra',
-      codedSize: { width, height },
-      visibleRect: { x: 0, y: 0, width, height },
-      timestamp,
-      handle: { ntHandle },
-    },
-    allReferencesReleased: () => {
-      if (!session.stopped) command(session, `release ${slot}`)
-    },
-  })
+  const released = () => {
+    if (!session.stopped) command(session, `release ${slot}`)
+    onRelease()
+  }
+  let imported
+  try {
+    imported = sharedTexture.importSharedTexture({
+      textureInfo: {
+        pixelFormat: 'bgra',
+        codedSize: { width, height },
+        visibleRect: { x: 0, y: 0, width, height },
+        timestamp,
+        handle: { ntHandle },
+      },
+      allReferencesReleased: released,
+    })
+  } catch (error) {
+    released()
+    throw error
+  }
   try {
     await sharedTexture.sendSharedTexture({ frame: session.frame, importedSharedTexture: imported }, session.id)
   } finally {
@@ -88,14 +101,17 @@ function supported() {
   return process.platform === 'win32' && Boolean(sharedTexture?.importSharedTexture) && existsSync(binary())
 }
 
+// A broadcast and a remote control session can capture at the same time, each with its own helper.
+const MAX_SESSIONS = 3
+
 module.exports = function registerCapture(getWindow) {
-  let active = null
+  const sessions = new Map()
   const trusted = (event) => event.sender === getWindow()?.webContents && event.senderFrame === event.sender.mainFrame
 
-  function stop(session = active) {
+  function stop(session) {
     if (!session || session.stopped) return
     session.stopped = true
-    if (active === session) active = null
+    sessions.delete(session.id)
     command(session, 'stop')
     session.child?.stdin.end()
     if (session.child) {
@@ -120,11 +136,15 @@ module.exports = function registerCapture(getWindow) {
   async function forwardLatest(session) {
     session.forwarding = true
     try {
-      while (alive(session) && session.pending) {
+      while (alive(session) && session.pending && session.inFlight < MAX_IN_FLIGHT) {
         const data = session.pending
         session.pending = null
         try {
-          await forward(session, data)
+          session.inFlight++
+          await forward(session, data, () => {
+            session.inFlight--
+            if (session.pending && !session.forwarding) void forwardLatest(session)
+          })
           session.failingSince = 0
         } catch (error) {
           if (!alive(session)) break
@@ -150,11 +170,11 @@ module.exports = function registerCapture(getWindow) {
   ipcMain.handle('capture:available', (event) => trusted(event) && supported())
   ipcMain.handle('capture:start', async (event, id, source, preset) => {
     if (!trusted(event) || !supported()) throw new Error('Captura nativa indisponível')
-    if (active || typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw new Error('Captura nativa ocupada')
+    if (sessions.size >= MAX_SESSIONS || typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || sessions.has(id)) throw new Error('Captura nativa ocupada')
     const dimensions = presetArgs(preset)
     const session = {
       id, contents: event.sender, frame: event.senderFrame, child: null, stopped: false,
-      pending: null, forwarding: false, bridgeDrops: 0, failingSince: 0, stderr: '', onReady: null,
+      pending: null, forwarding: false, inFlight: 0, bridgeDrops: 0, failingSince: 0, stderr: '', onReady: null,
     }
     // Resolves when the helper has started WGC, or rejects with its own error.
     const ready = new Promise((resolve, reject) => {
@@ -165,7 +185,7 @@ module.exports = function registerCapture(getWindow) {
       }
     })
     ready.catch(() => {})
-    active = session
+    sessions.set(id, session)
     try {
       const [target, info] = await Promise.all([targetFor(source), app.getGPUInfo('basic')])
       if (!alive(session)) throw new Error('Captura cancelada')
@@ -214,10 +234,10 @@ module.exports = function registerCapture(getWindow) {
   })
 
   ipcMain.handle('capture:preset', (event, id, preset) => {
-    if (trusted(event) && active?.id === id) command(active, `preset ${presetArgs(preset).join(' ')}`)
+    if (trusted(event) && sessions.has(id)) command(sessions.get(id), `preset ${presetArgs(preset).join(' ')}`)
   })
   ipcMain.handle('capture:stop', (event, id) => {
-    if (trusted(event) && active?.id === id) stop()
+    if (trusted(event)) stop(sessions.get(id))
   })
-  return () => stop()
+  return () => { for (const session of [...sessions.values()]) stop(session) }
 }

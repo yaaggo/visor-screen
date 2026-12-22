@@ -6,7 +6,7 @@ import { native } from './env.js'
 //   #/j/<convite>/<channelId>/<perfil>   link da sala: entra no servidor pelo codigo de convite, abre a sala e
 //                                        assiste a transmissao de quem mandou o link
 //   #/clips                      clipes (desktop)
-//   #/remoto                     controle remoto do proprio PC (so contas liberadas, ver lib/remote.js)
+//   #/remoto                     controle remoto do proprio PC (so contas liberadas, ver lib/remoteUsers.js)
 function parse() {
   const [, kind, a, b, c] = location.hash.replace(/^#/, '').split('/')
   if (kind === 's') return { serverId: a || null, channelId: b || null }

@@ -1,4 +1,4 @@
-// Controle remoto do PC (somente a mesma conta; ver AGENTS.md > "Controle remoto").
+// Controle remoto do PC (somente a mesma conta; ver docs/controle-remoto.md).
 // O renderer recebe os comandos do aparelho pelo RTCDataChannel e repassa aqui; este modulo valida, converte
 // coordenadas normalizadas (0..1 na tela capturada) em pixels fisicos e escreve no stdin do visor-input.exe.
 const { spawn } = require('node:child_process')
@@ -6,7 +6,8 @@ const { createInterface } = require('node:readline')
 const { existsSync } = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, Notification, screen } = require('electron')
+const { app, clipboard, ipcMain, Notification, powerSaveBlocker, screen } = require('electron')
+const { screenSources } = require('./screens.cjs')
 
 const exe = () =>
   app.isPackaged
@@ -26,50 +27,18 @@ for (let v = 0x41; v <= 0x5A; v++) VK_OK.add(v)
 for (let v = 0x60; v <= 0x6F; v++) VK_OK.add(v)
 for (let v = 0x70; v <= 0x87; v++) VK_OK.add(v)
 
-// Borda de "sendo controlado" so no PC: janela transparente, sem foco, que ignora o mouse, sempre no topo, sobre a
-// tela controlada. setContentProtection = WDA_EXCLUDEFROMCAPTURE: fica fora da captura (WGC e Chromium), entao o
-// celular nao a ve no video. Paleta do app: luz branca nas bordas, respirando devagar.
-const FRAME_HTML = `<!doctype html><meta charset="utf-8"><title>Visor controle remoto</title><style>
-html,body{margin:0;height:100%;background:transparent;overflow:hidden}
-i{position:fixed;inset:0;border-radius:10px;pointer-events:none;
-  box-shadow:inset 0 0 0 2px rgba(255,255,255,.85),inset 0 0 18px 4px rgba(255,255,255,.35),inset 0 0 60px 10px rgba(255,255,255,.12);
-  animation:in .5s cubic-bezier(.22,1,.36,1) both,breathe 2.8s ease-in-out .5s infinite}
-@keyframes in{from{opacity:0;transform:scale(1.01)}}
-@keyframes breathe{50%{opacity:.55}}
-@media (prefers-reduced-motion:reduce){i{animation:none}}
-</style><i></i>`
-
-function createFrame() {
-  const w = new BrowserWindow({
-    show: false, frame: false, transparent: true, resizable: false, movable: false, focusable: false,
-    skipTaskbar: true, hasShadow: false, alwaysOnTop: true, fullscreenable: false, backgroundColor: '#00000000',
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false },
-  })
-  w.setContentProtection(true)
-  w.setIgnoreMouseEvents(true)
-  w.setAlwaysOnTop(true, 'screen-saver')
-  w.setVisibleOnAllWorkspaces?.(true)
-  w.webContents.on('will-navigate', (e) => e.preventDefault())
-  w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(FRAME_HTML))
-  return w
-}
-
 function registerRemote(getWin) {
-  let frameWin = null
-  // Mostra a borda na tela da sessao (null = esconde e libera a janela).
-  function frame(displayId) {
-    if (displayId == null) { if (frameWin && !frameWin.isDestroyed()) frameWin.destroy(); frameWin = null; return }
-    const d = screen.getAllDisplays().find((x) => String(x.id) === String(displayId)) ?? screen.getPrimaryDisplay()
-    if (!frameWin || frameWin.isDestroyed()) frameWin = createFrame()
-    frameWin.setBounds(d.bounds)
-    frameWin.showInactive()
-    frameWin.moveTop()
+  // Resolucao, escala ou disposicao mudou (ex.: jogo em tela cheia): a borda e a conversao do cursor acompanham.
+  const refit = () => {
+    if (!session) return
+    aim(session.displayId)
   }
-  const refit = () => { if (session && frameWin) frame(session.displayId) }
   screen.on('display-metrics-changed', refit)
   screen.on('display-removed', refit)
+  screen.on('display-added', refit)
   let child = null
   let session = null // { displayId, rect }
+  let awake = null // powerSaveBlocker: monitor apagado nao gera quadros para a captura
 
   const fromMain = (e) => e.sender === getWin()?.webContents && e.senderFrame === e.sender.mainFrame
 
@@ -90,7 +59,7 @@ function registerRemote(getWin) {
         const n = (v) => Math.round(Math.max(-0.05, Math.min(1.05, v)) * 100000) / 100000
         w?.webContents.send('remote:cursor-move', { x: n((Number(px) - r.x) / (r.width - 1)), y: n((Number(py) - r.y) / (r.height - 1)), k: shape || 'arrow' })
       })
-      if (session) c.stdin.write('watch 1\n')
+      if (session) { const r = session.rect; c.stdin.write(`watch 1\nborder ${r.x} ${r.y} ${r.width} ${r.height}\n`) }
     } catch {
       child = null
     }
@@ -106,10 +75,18 @@ function registerRemote(getWin) {
     try { return screen.dipToScreenRect(null, d.bounds) } catch { return d.bounds }
   }
 
+  // Tela da sessao: base da conversao do cursor e onde fica a borda de "sendo controlado" (desenhada pelo helper).
+  function aim(displayId) {
+    session.displayId = String(displayId ?? '')
+    const r = session.rect = rectOf(session.displayId)
+    write(`border ${r.x} ${r.y} ${r.width} ${r.height}`)
+  }
+
   function stop() {
-    if (session) { write('release'); write('watch 0') }
+    // O helper so existe durante a sessao: fechar o stdin solta tudo o que estiver apertado e encerra o processo.
+    if (child) { try { child.stdin.end() } catch { /* fechado */ } child = null }
     session = null
-    frame(null)
+    if (awake !== null) { powerSaveBlocker.stop(awake); awake = null }
   }
 
   ipcMain.handle('remote:available', () => available())
@@ -118,7 +95,7 @@ function registerRemote(getWin) {
   // Telas para capturar, com o display do Electron de cada uma.
   ipcMain.handle('remote:displays', async (e) => {
     if (!fromMain(e)) return []
-    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
+    const sources = await screenSources()
     const displays = screen.getAllDisplays()
     const primary = screen.getPrimaryDisplay().id
     return sources.map((s, i) => {
@@ -132,10 +109,14 @@ function registerRemote(getWin) {
     if (!fromMain(e)) return false
     if (!opts) { stop(); return true }
     if (!available()) return false
-    session = { displayId: String(opts.displayId ?? '') }
-    session.rect = rectOf(session.displayId)
+    const fresh = !session
+    session = { displayId: '', rect: { x: 0, y: 0, width: 1, height: 1 } }
+    aim(opts.displayId)
+    if (awake === null) awake = powerSaveBlocker.start('prevent-display-sleep')
+    // helper() ja nasce relatando o cursor quando ha sessao; numa reconexao, religar repete a posicao atual.
+    if (!fresh) write('watch 0')
     write('watch 1')
-    frame(session.displayId)
+    if (fresh) write('wake')
     if (opts.device && Notification.isSupported())
       new Notification({ title: 'Controle remoto', body: `${String(opts.device).slice(0, 40)} conectado`, silent: false }).show()
     return true
@@ -143,9 +124,7 @@ function registerRemote(getWin) {
 
   ipcMain.handle('remote:display', (e, displayId) => {
     if (!fromMain(e) || !session) return false
-    session.displayId = String(displayId)
-    session.rect = rectOf(session.displayId)
-    frame(session.displayId)
+    aim(displayId)
     return true
   })
 
@@ -190,10 +169,7 @@ function registerRemote(getWin) {
     }
   })
 
-  return () => {
-    stop()
-    if (child) { try { child.stdin.end() } catch { /* fechado */ } }
-  }
+  return stop
 }
 
 module.exports = { registerRemote }
