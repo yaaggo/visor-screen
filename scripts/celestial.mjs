@@ -1,5 +1,5 @@
 // Gera os 8 corpos celestes usados como capa dos servidores sem foto (src/assets/celestial/*.svg).
-// Escala de cinza, fundo quase preto, 512x512. Rodar: node scripts/celestial.mjs
+// Escala de cinza, fundo quase preto, 512x512. Rodar: node scripts/celestial.mjs e depois npx electron scripts/celestial-webp.cjs
 // Aleatoriedade com semente fixa: o mesmo arquivo a cada execucao.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

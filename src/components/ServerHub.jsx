@@ -7,6 +7,7 @@ import SoundToggle from './SoundToggle.jsx'
 import { attachFanPhysics } from '../lib/fanPhysics.js'
 import { createAsciiField, photoMask } from '../lib/asciiField.js'
 import { arrivedFrom } from '../lib/nav.js'
+import { isCelestial } from '../lib/celestial.js'
 
 // Sample a unit-mass spring in four substeps per 60 Hz frame, as in Fan Cards.
 function spring(k, damping) {
@@ -117,9 +118,8 @@ export default function ServerHub({ servers, ownerId, onDelete, onLeave, returni
     const cosmic = Math.max(size, Math.min(size * 1.9, below * 2 / .62, above * 2 / .62))
     return { size, cy, cosmic }
   }
-  const isCosmic = url => url.startsWith('data:image/svg')
-  const photoSize = url => isCosmic(url) ? photoBox().cosmic : photoBox().size
-  const maskOf = url => photoMask(url, photoSize(url), photoSize(url), { cosmic:isCosmic(url) })
+  const photoSize = url => isCelestial(url) ? photoBox().cosmic : photoBox().size
+  const maskOf = url => photoMask(url, photoSize(url), photoSize(url), { cosmic:isCelestial(url) })
   function showGlyph(server) {
     const f = field.current, el = center.current
     if (!f || !el) return
@@ -133,9 +133,9 @@ export default function ServerHub({ servers, ownerId, onDelete, onLeave, returni
     if (step !== 'idle' || call?.server) f.glyph(null)
     else if (server === undefined) f.glyph({ text:'VISOR', width:Math.min(innerWidth * .56, cw * 4.4), height:ch * .74, strength:.36, breathe:true })
     else if (photo?.ready) {
-      const box = photoBox(), cy = box.cy, size = isCosmic(url) ? box.size * 1.1 : box.size
+      const box = photoBox(), cy = box.cy, size = isCelestial(url) ? box.size * 1.1 : box.size
       height = size
-      f.glyph({ mask:photo.ready, shade:true, strength:isCosmic(url) ? .85 : .62, cy, key:'photo:' + url + ':' + photo.ready.cols + ':' + Math.round(cy) })
+      f.glyph({ mask:photo.ready, shade:true, strength:isCelestial(url) ? .85 : .62, cy, key:'photo:' + url + ':' + photo.ready.cols + ':' + Math.round(cy) })
       peek.current.style.top = Math.round(cy - size / 2 - 26 - canvas.current.parentElement.getBoundingClientRect().top) + 'px'
     }
     else f.glyph({ text:server ? serverInitials(server.name).toUpperCase() : '+', width:cw * 2.3, height:ch * (server ? .95 : 1.5), strength:.5 })
@@ -149,7 +149,7 @@ export default function ServerHub({ servers, ownerId, onDelete, onLeave, returni
   // Pre-carrega as fotos de todas as cartas (ate 64 KiB cada) para o hover ja abrir com a foto.
   const photoKey = servers.map(s => s.id + ':' + (s.photo_url ?? s.photo_revision ?? '')).join('|')
   useLayoutEffect(() => {
-    // Uma foto por vez ocioso (decodificar os SVG das capas trava o celular se for tudo num quadro so).
+    // Uma foto por vez ocioso (decodificar as fotos trava o celular se for tudo num quadro so).
     const idle = window.requestIdleCallback ?? (fn => setTimeout(fn, 200))
     const urls = [...new Set(servers.map(serverPhotoUrl).filter(Boolean))]
     let alive = true, box = null
@@ -157,8 +157,8 @@ export default function ServerHub({ servers, ownerId, onDelete, onLeave, returni
       const url = alive && urls.shift()
       if (!url || !canvas.current) return
       box ??= photoBox()
-      const size = isCosmic(url) ? box.cosmic : box.size
-      const entry = photoMask(url, size, size, { cosmic:isCosmic(url) })
+      const size = isCelestial(url) ? box.cosmic : box.size
+      const entry = photoMask(url, size, size, { cosmic:isCelestial(url) })
       ;(entry.promise ?? Promise.resolve()).finally(() => idle(next, { timeout:3000 }))
     }
     idle(next, { timeout:3000 })
@@ -213,7 +213,9 @@ export default function ServerHub({ servers, ownerId, onDelete, onLeave, returni
         wave.style.setProperty('--cy', r.top + r.height / 2 + 'px')
         document.body.append(wave)
         setTimeout(() => wave.remove(), 1100)
-        field.current?.wave(r.left + r.width / 2, r.top + r.height / 2, { strength:.95, width:70, life:800 })
+        // No celular so a onda em CSS (GPU): a do campo redesenha a grade inteira por quadro e travava a entrada.
+        if (matchMedia('(pointer: coarse)').matches) field.current?.pause(true)
+        else field.current?.wave(r.left + r.width / 2, r.top + r.height / 2, { strength:.95, width:70, life:800 })
       }
       timer.current = setTimeout(() => {
         if (center.current) onOpen(selected,center.current)

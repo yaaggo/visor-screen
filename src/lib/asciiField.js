@@ -116,12 +116,14 @@ export function photoMask(url, width, height, { cosmic = false } = {}) {
 
 // light: versao das salas (por tras das transmissoes): menos quadros, textura recalculada mais devagar,
 // lente menor e sem empurrar os caracteres.
-export function createAsciiField(canvas, { reduced = false, light = false } = {}) {
+// delay: espera esse tempo antes do primeiro desenho (no celular, a animacao de chegada da tela roda sem disputa).
+export function createAsciiField(canvas, { reduced = false, light = false, delay = 0 } = {}) {
   const cfg = light ? { idle: 6, busy: 20, baseMs: 420, lens: 110, gain: .26, push: 0 } : { idle: 12, busy: 30, baseMs: 140, lens: 150, gain: .42, push: 4 }
   const ctx = canvas.getContext('2d')
   let dpr = 1, w = 0, h = 0, cols = 0, rows = 0, rect = { left: 0, top: 0 }
   let atlas = null, values, offX, offY, scr, layer = null, lctx = null, baseDirty = true, baseCode
   let raf = 0, lastDraw = 0, lastInput = -1e9, lastBeacon = 0, lastBase = -1e9, lastT = 0, dragPhase = 0, base
+  let waiting = delay > 0
   let running = false, paused = false, focused = document.hasFocus(), destroyed = false
   const pointer = { x: 0, y: 0, amt: 0, on: false }
   const trail = []
@@ -374,7 +376,7 @@ export function createAsciiField(canvas, { reduced = false, light = false } = {}
     draw(now)
   }
   function kick(force) {
-    if (destroyed) return
+    if (destroyed || waiting) return
     // Movimento reduzido: textura e texto estaticos, redesenhados so quando mudam.
     if (reduced) { if (force) requestAnimationFrame(() => !destroyed && w && draw(0)); return }
     const should = !paused && focused && !document.hidden
@@ -396,6 +398,11 @@ export function createAsciiField(canvas, { reduced = false, light = false } = {}
   const ro = new ResizeObserver(resize)
   ro.observe(canvas)
   resize()
+  const startTimer = waiting && setTimeout(() => {
+    waiting = false
+    if (!reduced) canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 350, easing: 'ease-out' })
+    kick(true)
+  }, delay)
 
   return {
     pointer(x, y) {
@@ -428,7 +435,7 @@ export function createAsciiField(canvas, { reduced = false, light = false } = {}
     stats,
     debug: () => glyph && { text: glyph.spec.text, c0: glyph.c0, r0: glyph.r0, cols: glyph.cols, rows: glyph.rows, amt: glyph.amt, max: Math.max(...glyph.mask) },
     destroy() {
-      destroyed = true; running = false; cancelAnimationFrame(raf); ro.disconnect()
+      destroyed = true; running = false; clearTimeout(startTimer); cancelAnimationFrame(raf); ro.disconnect()
       removeEventListener('focus', onFocus); removeEventListener('blur', onBlur); document.removeEventListener('visibilitychange', onVis)
     },
   }

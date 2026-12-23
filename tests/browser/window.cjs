@@ -52,6 +52,8 @@ async function run() {
     blockShell = false
     await read("document.querySelector('.boot-retry button').click()")
     await until("document.querySelector('[data-server=local]')")
+    // Capa em SVG com filtros travava a animacao de entrada no celular: tem de ser imagem pronta.
+    assert.equal(await read("document.querySelector('[data-server=local] .server-photo').src.startsWith('data:image/webp')"), true)
     await read("document.querySelector('[data-server=local]').click()")
     await until("document.querySelector('[data-table=sala]')")
     await read("document.querySelector('[data-table=sala]').click()")

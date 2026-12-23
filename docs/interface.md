@@ -36,4 +36,7 @@ CSS deles está em `partStyles.js`, na ordem certa.
 - Tela cheia (`fullscreen.js`): palco -> player nativo do `<video>` (iPhone) -> `video.requestFullscreen`.
 - Um toque mostra os controles, dois abrem a tela cheia. `:hover` só dentro de `(hover: hover)`.
 - Até 860 px a lateral vira gaveta; até 600 px o chat vira painel inferior. Campos com 16 px (o iOS dá zoom abaixo disso).
+- **Entrada no servidor**: nada pesado durante a animação. No toque, o campo do deck pausa (fica só a onda em CSS) e o do tabuleiro acende após
+  720 ms (`delay`); o contexto de áudio nasce ocioso, antes do primeiro toque (`sound.js`). As capas são WebP
+  (`scripts/celestial-webp.cjs`): em SVG, os filtros eram refeitos a cada quadro.
 - Sem `getDisplayMedia`, só a câmera pode ser transmitida.

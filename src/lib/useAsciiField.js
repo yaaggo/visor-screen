@@ -3,15 +3,16 @@ import { createAsciiField } from './asciiField.js'
 
 // Campo ASCII de fundo (tabuleiro do servidor e salas): lente do mouse dentro do canvas e onda ao tocar o fundo.
 // background(target): se o elemento tocado conta como fundo (onde a onda nasce).
+// delay: ms ate o primeiro desenho (so na montagem).
 // paused: para o campo (ex.: transmitindo, ou a sala fora da tela).
-export function useAsciiField(canvasRef, { light = false, paused = false, background } = {}) {
+export function useAsciiField(canvasRef, { light = false, paused = false, delay = 0, background } = {}) {
   const field = useRef(null)
   const isBackground = useRef(background)
   isBackground.current = background
   useLayoutEffect(() => {
     const canvas = canvasRef.current
     const root = canvas.parentElement
-    const f = field.current = createAsciiField(canvas, { reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, light })
+    const f = field.current = createAsciiField(canvas, { reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, light, delay })
     if (import.meta.env.DEV) (window.__fields ??= {})[light ? 'room' : 'board'] = f // depuracao: custo em stats
     const over = e => {
       if (e.pointerType === 'touch') return

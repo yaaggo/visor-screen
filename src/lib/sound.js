@@ -16,7 +16,7 @@ export function setSoundPrefs(change) {
   return next
 }
 
-function audio() {
+function setup() {
   if (typeof AudioContext === 'undefined') return null
   if (!ctx) {
     ctx = new AudioContext({ latencyHint: 'interactive' })
@@ -30,7 +30,10 @@ function audio() {
     const d = noiseBuf.getChannelData(0)
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
   }
-  if (ctx.state === 'suspended') ctx.resume().catch(() => {})
+  return ctx
+}
+function audio() {
+  if (setup()?.state === 'suspended') ctx.resume().catch(() => {})
   return ctx
 }
 // O navegador so libera audio apos um gesto: a primeira interacao ja deixa o contexto pronto.
@@ -38,6 +41,12 @@ if (typeof window !== 'undefined') {
   const unlock = () => { audio(); removeEventListener('pointerdown', unlock); removeEventListener('keydown', unlock) }
   addEventListener('pointerdown', unlock)
   addEventListener('keydown', unlock)
+  // No celular, criar o contexto trava a tela por um instante, e isso caia no primeiro toque (o que abre o servidor).
+  // Cria antes, com o app ocioso, e deixa suspenso: o gesto so precisa retomar.
+  if (matchMedia('(pointer: coarse)').matches) {
+    const idle = window.requestIdleCallback ?? (fn => setTimeout(fn, 600))
+    idle(() => { if (!ctx && setup() && ctx.state === 'running') ctx.suspend().catch(() => {}) }, { timeout: 3000 })
+  }
 }
 
 // ---------- blocos ----------

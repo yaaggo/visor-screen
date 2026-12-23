@@ -14,7 +14,8 @@ export default function ServerBoard({ server, channels, people, me, header, prof
   const root = useRef(null)
   const canvas = useRef(null)
   // Campo ASCII no fundo do tabuleiro (o mesmo do deck); onda ao tocar o espaco entre as mesas.
-  const field = useAsciiField(canvas, { background: t => t.matches?.('.board-tables, .board-seat') })
+  // No toque, o campo so acende depois que a carta do deck pousa na capa (coverFlight, 620 ms).
+  const field = useAsciiField(canvas, { delay: matchMedia('(pointer: coarse)').matches ? 720 : 0, background: t => t.matches?.('.board-tables, .board-seat') })
   const seat = useRef(null)
   const gesture = useRef(null)
   const [near, setNear] = useState(null)
