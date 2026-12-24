@@ -1,15 +1,16 @@
 // Lado do PC do canal 'data': responde aos pedidos de quem controla (janelas, programas, arquivos...) e move arquivos.
 //   { t:'rpc', id, m, a } -> { t:'res', id, v } | { t:'res', id, e:'motivo curto' }
 // Quem executa e valida e o processo principal do Electron (electron/remote.cjs).
-import { ACK_EVERY, Pump, jsonReader, parseFrame, sendJson } from './transfer.js'
+import { ACK_EVERY, Pump, frame, jsonReader, parseFrame, sendJson } from './transfer.js'
 
 const CALLS = new Set([
   'windows', 'shots', 'win', 'apps', 'icons', 'launch', 'open', 'status', 'kill', 'volume', 'media', 'power', 'places', 'list', 'recent',
-  'search', 'thumbs', 'stat', 'zip', 'rename', 'mkdir', 'trash', 'openfile', 'reveal', 'clip', 'clipfiles', 'clipimage',
+  'search', 'thumbs', 'stat', 'zip', 'rename', 'mkdir', 'trash', 'openfile', 'reveal', 'clip', 'clipfiles', 'clipimage', 'adminstatus',
 ])
 
 export class Desk {
-  constructor(channel, api, { gentle, alive }) {
+  constructor(channel, api, { gentle, alive, onAdmin }) {
+    this.onAdmin = onAdmin
     this.channel = channel
     this.api = api
     this.gentle = gentle
@@ -41,6 +42,9 @@ export class Desk {
       case 'putdone': this.puts.delete(a.id); return this.call('putdone', { id: String(a.id) })
       case 'putcancel': this.puts.delete(a.id); return this.call('putcancel', { id: String(a.id) })
       case 'get': return this.get(a)
+      // Avisos de administrador: o aparelho pede autorizacao ou abre o canal cifrado com o servico.
+      case 'adminsetup': return this.onAdmin(a)
+      case 'adminopen': return this.call('adminopen', { hello: Uint8Array.from(a.hello) }).then((reply) => [...reply])
       case 'getcancel': this.pumps.get(a.id)?.stop(); return true
       default:
         if (!CALLS.has(name)) throw new Error('Atualize o Visor no PC')
@@ -83,6 +87,9 @@ export class Desk {
     pump.done.catch((error) => this.send({ t: 'fail', id, e: error.message })).finally(() => { if (this.pumps.get(id) === pump) this.pumps.delete(id) })
     return { at }
   }
+
+  // Quadro de numero 0 = bytes cifrados do visor-service; vazio = o canal com ele fechou.
+  admin(data) { if (this.channel.readyState === 'open') this.channel.send(frame(0, 0, data ?? new Uint8Array(0))) }
 
   close() {
     for (const pump of this.pumps.values()) pump.stop()

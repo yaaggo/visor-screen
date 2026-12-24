@@ -6,7 +6,7 @@ import { QUALITIES, defaultQuality, estimateMBh, forgetHost, knownHosts } from '
 import { inbox } from '../lib/remote/inbox.js'
 import { canWake, wakePc } from '../lib/remote/device.js'
 import RemoteSession from './RemoteSession.jsx'
-import { Confirm, Row, Switch, fmtGB, fmtWhen } from './remoteUi.jsx'
+import { Confirm, Row, Seeker, Switch, fmtGB, fmtWhen } from './remoteUi.jsx'
 
 // Controle remoto do proprio PC (mesma conta): lista os PCs com "Permitir controle" ligado, o pedido de acesso e, no
 // desktop, este PC e a aprovacao de aparelhos novos. A sessao em si fica em RemoteSession.jsx.
@@ -104,7 +104,7 @@ export default function RemotePage({ profile, host, onBack, bus = null }) {
 
     {(asking || notice) && createPortal(<div className="rc-ask" role="dialog" aria-label="Conectando">
       <div className="rc-ask-card">
-        {c.state === 'asking' && <><Loader2 className="rc-spin" size={22}/><span>{c.target?.name}</span></>}
+        {c.state === 'asking' && <><Seeker size={48}/><span>{c.target?.name}</span></>}
         {c.state === 'pending' && <><ShieldCheck size={22}/><span>Aprove no PC</span><b className="rc-code mono">{c.code}</b></>}
         {notice && <><X size={22}/><span>{notice}</span></>}
         <button className="rc-ask-close" onClick={() => client.disconnect()}>{notice ? 'Ok' : 'Cancelar'}</button>
@@ -142,10 +142,11 @@ function HostCard({ host }) {
     </button>}
     {host.enabled && s?.trusted?.length > 0 && <ul className="rc-devices">
       {s.trusted.map((t) => <li key={t.device}>
-        <Smartphone size={15}/><span>{t.name}</span>
+        <Smartphone size={15}/><span>{t.name}</span>{t.admin && <ShieldCheck size={15} aria-label="Responde a avisos de administrador" data-tip="Acesso total"/>}
         <button className="rc-icon" aria-label={`Remover ${t.name}`} data-tip="Remover" onClick={() => host.forget(t.device)}><Trash2 size={14}/></button>
       </li>)}
     </ul>}
+    {host.adminOff && s?.trusted?.some((t) => t.admin) && <Confirm className="rc-danger" ask="Desativar de todos?" onConfirm={() => host.adminOff()}><ShieldCheck size={16}/>Desativar acesso total</Confirm>}
   </div>
 }
 

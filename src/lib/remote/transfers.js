@@ -145,6 +145,7 @@ export class Transfers {
   // ---------- canal ----------
   onFrame(buffer) {
     const { id, at, bytes } = parseFrame(buffer)
+    if (id === 0) return this.client.onAdminData(bytes)
     const item = this.lanes.down
     if (item?.id !== id || item.state !== 'run') return
     item.chain = item.chain.then(async () => {

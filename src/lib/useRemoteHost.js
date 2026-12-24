@@ -37,6 +37,7 @@ export function useRemoteHost(profile) {
     setEnabled: v => { localStorage.setItem('visor.remoteHost', v ? '1' : '0'); setEnabled(v) },
     approve: () => ref.current?.approve(),
     deny: () => ref.current?.deny(),
+    adminOff: () => ref.current?.adminOff(),
     forget: device => ref.current?.forget(device),
     end: () => ref.current?.end('bye', 'user'),
     // Arquivos deste PC para o celular (ficam na fila ate ele conectar).

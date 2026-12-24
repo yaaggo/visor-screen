@@ -13,6 +13,7 @@ O dono da conta controla o próprio PC pelo celular, pelo navegador ou por outro
 | `RemotePanels.jsx`, `RemoteFiles.jsx`, `remoteUi.jsx` | painéis, arquivos e peças comuns (folha, linhas, menu) |
 | `electron/remote.cjs` | validação, helper, lista `CALLS` do que o celular pode pedir |
 | `electron/pc.cjs`, `files.cjs`, `background.cjs` | janelas/programas/energia; arquivos; bandeja e "Enviar para" |
+| `src/lib/remote/admin.js`, `electron/admin.cjs`, `capture-rs/src/bin/visor-service.rs`, `secure.rs`, `agent.rs` | avisos de administrador e tela de bloqueio |
 | `electron/capture-rs/src/bin/visor-input.rs`, `pc.rs`, `border.rs` | entrada; consultas ao Windows; borda e tela privada |
 
 ## Fluxo
@@ -67,6 +68,24 @@ sigilo são ignorados) e `e` (campo de texto em foco e onde está o cursor de te
   "Compartilhar > Visor" abre o controle remoto e envia ao PC escolhido (link abre no navegador do PC).
 - Medido: ~6 MB/s com as duas pontas no mesmo processo, que é o teto do DataChannel do Chromium nessa condição.
 
+## Avisos de administrador e tela de bloqueio (`visor-service`)
+
+Serviço opcional do Windows, instalado de **Ajustes > Avisos e bloqueio** no celular. Roda como SYSTEM, então vale uma regra: **nenhum programa
+do usuário pode comandá-lo, nem o próprio Visor**. Senão, qualquer malware aprovaria o próprio aviso de administrador.
+
+- Instalar exige o UAC e um segundo aviso com um código de 8 dígitos (SHA-256 da chave do celular), igual ao do celular.
+- Programa e chaves ficam em `Arquivos de Programas\Visor Control`; `keys.txt` só abre para SYSTEM e administradores.
+- Comandos, senha e imagens vão cifrados entre o celular e o serviço (`secure.rs` descreve o protocolo: ECDH P-256 com chave fixa e
+  temporária, HKDF, AES-256-GCM com o número da mensagem como nonce). O Visor só carrega bytes. A chave privada do celular não é exportável, e ele
+  guarda a do serviço: se mudar, recusa.
+- O agente (`agent.rs`) só existe com a tela protegida ou uma janela de administrador na frente, e até 20 s depois. Ele segue a área de trabalho que
+  tem a entrada (`Winlogon` no UAC e no bloqueio) e manda JPEG só quando a imagem muda e o celular desenhou a anterior.
+- Senha digitada em "Escrever e colar" vira teclas: não passa pela área de transferência nem pelo histórico.
+- Remover: no celular, só esquece; no PC, "Remover" tira aquele aparelho e "Desativar acesso total" desinstala o serviço. Desinstalar o Visor também.
+- Atualizar o Visor **não** troca o serviço instalado. Se o protocolo mudar, suba `VERSION` e peça uma nova ativação.
+- `cargo build --bin visor-service` habilita `tests/admin.test.js`, que fala com o serviço de verdade sem administrador. UAC e bloqueio reais só dão para
+  testar à mão.
+
 ## Imagem
 
 - Captura Rust com `nocursor`; reserva Chromium, com o cursor dentro do vídeo. O `visor-input.exe` relata o cursor a cada 4 ms, o PC
@@ -104,8 +123,8 @@ Escondido, o App monta apenas login e host. A suspensão automática é bloquead
 
 ## Limites conhecidos
 
-- UAC, tela de bloqueio e janelas de administrador não recebem entrada (UIPI do Windows); o celular mostra um aviso. Resolver exigiria um
-  serviço do Windows instalado como administrador.
+- UAC, tela de bloqueio e janelas de administrador ignoram o controle comum (UIPI do Windows). Com o acesso total ativado no celular, quem
+  responde é o `visor-service`; sem ele, o celular mostra um aviso.
 - Reiniciar pelo celular: o Visor só volta depois de alguém entrar no Windows.
 - Ligar pela rede (Wake-on-LAN) só no app Android, na mesma rede e com o recurso ativo na placa e na BIOS.
 - Terminais e alguns programas não publicam o cursor de texto: ali o teclado é aberto à mão.

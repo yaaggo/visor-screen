@@ -56,8 +56,12 @@ energia e ajustes). Tocar num campo de texto do PC abre o teclado sozinho.
 O que você copia no PC aparece copiado no celular (dá para desligar em **Ajustes**).
 
 Em dados móveis, use a qualidade **Dados** (até ~0,6 GB por hora). A imagem se ajusta sozinha quando a rede piora, e a sessão volta
-sozinha se a conexão cair, inclusive no meio de um arquivo. Avisos de administrador do Windows e a tela de bloqueio não aceitam o
-controle: depois de **Bloquear** ou **Reiniciar**, a senha só entra no PC.
+sozinha se a conexão cair, inclusive no meio de um arquivo.
+
+**Avisos de administrador e tela de bloqueio**: no celular, **Painel > Ajustes > Avisos e bloqueio > Ativar**, com você no PC para aprovar e
+conferir o código. Depois disso dá para responder a esses avisos e desbloquear o PC de longe. Quem usar o celular desbloqueado passa a ter
+controle total do computador; para desfazer, use **Desativar acesso total** na tela **Remoto** do PC. Depois de **Reiniciar**, o acesso só volta quando
+alguém entra no Windows no próprio PC.
 
 ## Quando algo vai mal
 

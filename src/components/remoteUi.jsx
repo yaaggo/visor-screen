@@ -23,6 +23,10 @@ export function Switch({ on, label, onChange, disabled }) {
     className={'rc-switch' + (on ? ' is-on' : '')} onClick={(e) => { e.stopPropagation(); onChange(!on) }}><i/></button>
 }
 
+// Marca do Visor procurando o PC: o traco do olho vai de um lado ao outro.
+export const Seeker = ({ size = 56 }) => <svg className="rc-seeker" width={size} height={size * 0.75} viewBox="0 0 48 36" fill="none" aria-hidden="true">
+  <rect x="2" y="2" width="44" height="32" rx="10" stroke="currentColor" strokeWidth="3"/><path d="M18 18h12" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round"/></svg>
+
 // Linha de lista: icone, texto, detalhe e o que houver a direita.
 export function Row({ icon, title, sub, right, go, on, danger, className = '', ...props }) {
   const Tag = props.onClick ? 'button' : 'div'

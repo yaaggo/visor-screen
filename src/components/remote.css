@@ -150,13 +150,38 @@ body.rc-open { overscroll-behavior:none }
 .rc-view video, .rc-view canvas { width:100%; height:100%; object-fit:contain; object-position:50% var(--oy, 50%); display:block; pointer-events:none }
 .rc-view canvas { position:absolute; inset:0; display:none }
 .rc-view.on-canvas canvas { display:block }
+/* UAC e tela de bloqueio, desenhados pelo visor-service, no lugar da imagem normal */
+.rc-view canvas.rc-guard { display:none }
+.rc-view.is-guarded canvas.rc-guard { display:block }
+.rc-view.is-guarded canvas:not(.rc-guard) { visibility:hidden }
 /* o <video> continua tocando (som), invisivel, quando o canvas desenha os quadros */
 .rc-view.on-canvas video { position:absolute; inset:0; opacity:0 }
 .rc-cursor { position:absolute; left:0; top:0; width:24px; height:24px; pointer-events:none; opacity:0; z-index:2; will-change:transform; filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.45)) }
 .rc-cursor path { fill:#fff; stroke:#000; stroke-width:1.2; stroke-linejoin:round }
-.rc-wait { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:var(--muted) }
+/* Conectando: uma tela apagada no lugar exato onde a do PC vai acender */
+.rc-wait { position:absolute; inset:0; z-index:3; display:grid; place-items:center; transition:opacity 420ms var(--out), visibility 0s 420ms }
+.rc-wait.is-gone { opacity:0; visibility:hidden; pointer-events:none }
+.rc-wait:not(.is-gone) { transition-delay:0s }
+.rc-wait-card { position:relative; height:calc(100% - 20px); aspect-ratio:16/9; max-width:calc(100% - 24px); display:flex; flex-direction:column; align-items:center; justify-content:center; overflow:hidden;
+  border-radius:20px; background:radial-gradient(70% 90% at 50% 40%, #1b1b1b, #0c0c0c 75%); border:1px solid #ffffff1a; color:var(--white); transition:scale 420ms var(--out); animation:rc-wake 700ms var(--out) both }
+@keyframes rc-wake { from { opacity:0; scale:.94 } }
+.is-tall .rc-wait-card { position:absolute; left:12px; right:12px; top:var(--oy, 60px); height:auto; max-width:none }
+.is-gone .rc-wait-card { scale:1.03 }
+/* reflexo passando pelo vidro */
+.rc-wait-card::before { content:''; position:absolute; inset:0; background:linear-gradient(105deg, transparent 42%, #ffffff12 50%, transparent 58%); translate:-60% 0; animation:rc-glass 2.8s var(--out) infinite }
+@keyframes rc-glass { 55%, 100% { translate:60% 0 } }
+.rc-wait-card b { margin-top:18px; max-width:85%; font-size:17px; font-weight:650; letter-spacing:-.02em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.rc-wait-card small { margin-top:3px; color:var(--muted); font-size:13px }
+.rc-seeker path { animation:rc-seek 1.7s cubic-bezier(.65,0,.35,1) infinite alternate }
+@keyframes rc-seek { from { translate:-7px 0 } to { translate:7px 0 } }
 /* Reconectando: a ultima imagem fica por baixo, escurecida */
-.rc-wait.is-over { z-index:3; background:#000a; color:var(--text); animation:rc-fade var(--t-med) ease both }
+.rc-wait.is-over { background:#000b }
+.is-over .rc-wait-card { background:none; border-color:transparent; animation:none }
+.is-over .rc-wait-card::before { display:none }
+/* Antes da imagem nao ha o que medir, apontar nem ampliar; antes de conectar so da para desistir. */
+.is-connecting .rc-hud, .is-opening .rc-hud, .is-connecting .rc-cursor, .is-opening .rc-cursor, .is-connecting .rc-pad, .is-opening .rc-pad { visibility:hidden }
+.rc-hud, .rc-pad { transition:opacity var(--t-med), visibility var(--t-med) }
+.is-connecting .rc-toolbar button:not(.rc-end) { display:none }
 
 /* Textarea fora da tela: recebe o teclado virtual (IME) e repassa como texto */
 .rc-kbd { position:fixed; left:0; bottom:0; width:1px; height:1px; opacity:0; border:0; padding:0; resize:none; font-size:16px; pointer-events:none }
@@ -174,6 +199,8 @@ body.rc-open { overscroll-behavior:none }
 .is-wide .rc-hud { right:calc(var(--bar) + 18px + env(safe-area-inset-right, 0px)) }
 .rc-banner { position:absolute; left:50%; translate:-50% 0; top:calc(52px + env(safe-area-inset-top, 0px)); z-index:4; display:flex; align-items:center; gap:7px; max-width:calc(100% - 24px); padding:8px 14px; border-radius:999px;
   background:var(--white); color:var(--ink); font-size:12.5px; font-weight:600; white-space:nowrap; animation:rise var(--t-med) var(--spring) both }
+
+.rc-banner button { margin:-4px -9px -4px 3px; min-height:30px; padding:0 12px; border-radius:999px; background:var(--ink); color:var(--white); font-weight:600 }
 
 /* Barra: embaixo em retrato, na lateral em paisagem (fora da imagem 16:9) */
 .rc-toolbar { position:absolute; z-index:6; left:50%; bottom:calc(12px + max(var(--kb), var(--pad))); translate:-50% 0; display:flex; gap:4px; padding:6px; border-radius:999px;
@@ -310,6 +337,13 @@ body.rc-open { overscroll-behavior:none }
 .rc-facts { display:flex; align-items:center; gap:8px; padding:0 6px; color:#999; font-size:12.5px }
 .rc-facts i { width:3px; height:3px; border-radius:50%; background:#666 }
 
+.rc-admin { display:flex; flex-direction:column; align-items:center; gap:8px; padding:10px 14px 4px; text-align:center }
+.rc-admin-mark { width:84px; height:84px; display:grid; place-items:center; margin-bottom:6px; border-radius:26px; background:radial-gradient(circle at 50% 35%, #232323, #131313); border:1px solid #ffffff1a }
+.rc-admin > b { font-size:17px; font-weight:650; letter-spacing:-.02em }
+.rc-admin > .rc-code { font-size:32px; letter-spacing:.08em; padding:6px 0 }
+.rc-admin small { max-width:300px; color:#a5a5a5; font-size:13px; line-height:1.45 }
+.rc-admin > button { width:100%; margin-top:14px; min-height:48px }
+
 /* Arquivos */
 .rc-files-bar { position:sticky; top:-6px; z-index:3; display:flex; gap:4px; padding:4px 0; background:#0f0f0f }
 .rc-crumb { display:flex; align-items:center; gap:8px; min-height:40px }
@@ -360,5 +394,6 @@ body.rc-open { overscroll-behavior:none }
 @media (prefers-reduced-motion: reduce) {
   .rc-session, .rc-sheet, .rc-ask, .rc-ask-card, .rc-group, .rc-hosts li, .rc-live-pill, .rc-keys, .rc-toast, .rc-banner, .rc-map, .rc-menu-list, .rc-pickbar { animation:none }
   .rc-sheet { transition:none }
-  .rc-ghosts i { animation:none }
+  .rc-ghosts i, .rc-wait-card, .rc-wait-card::before { animation:none }
+  .rc-seeker path { animation:rc-pulse 1.6s ease-in-out infinite }
 }

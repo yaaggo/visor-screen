@@ -109,4 +109,5 @@ export function jsonReader(onMessage) {
     onMessage(m)
   }
 }
-export const transferId = () => crypto.getRandomValues(new Uint32Array(1))[0]
+// 0 e reservado aos bytes do visor-service.
+export const transferId = () => crypto.getRandomValues(new Uint32Array(1))[0] || 1

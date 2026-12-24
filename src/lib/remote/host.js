@@ -79,7 +79,7 @@ export class RemoteHost {
   meta() {
     return {
       role: 'host', hostId: this.id, name: this.name, at: this.startedAt, busy: !!this.session,
-      screens: this.screens.map(({ sourceId, name, primary, width, height }) => ({ sourceId, name, primary, width, height })),
+      screens: this.screens.map(({ sourceId, name, primary, width, height, x, y }) => ({ sourceId, name, primary, width, height, x, y })),
     }
   }
 
@@ -166,6 +166,8 @@ export class RemoteHost {
   }
 
   forget(device) {
+    const key = readTrusted().find((t) => t.device === device)?.admin
+    if (key) void this.api.pc?.('adminforget', { key })
     writeTrusted(readTrusted().filter((t) => t.device !== device))
     if (this.session?.device === device) this.end('bye', 'user')
     this.emit()
@@ -194,6 +196,7 @@ export class RemoteHost {
     clearTimeout(s.cursorTimer)
     s.offCursor?.()
     s.offEvent?.()
+    s.offAdmin?.()
     s.desk?.close()
     if (s.pc) { s.pc.onconnectionstatechange = s.pc.onicecandidate = null; s.pc.close() }
     if (keep) return
@@ -246,7 +249,7 @@ export class RemoteHost {
     pc.ondatachannel = ({ channel }) => {
       if (channel.label === 'data') {
         if (!this.api.pc) return
-        s.desk = new Desk(channel, this.api, { gentle: () => !s.paused && !s.hidden, alive: () => { s.lastBeat = Date.now() } })
+        s.desk = new Desk(channel, this.api, { gentle: () => !s.paused && !s.hidden, alive: () => { s.lastBeat = Date.now() }, onAdmin: (a) => this.allowAdmin(s, a) })
         channel.onopen = () => { this.info(s); this.flushFiles() }
         return
       }
@@ -297,8 +300,25 @@ export class RemoteHost {
     if (!alive()) return
     s.adapter = new Adapter(q)
     await this.tune(s)
+    s.offAdmin = this.api.onAdminData?.((data) => s.desk?.admin(data)) ?? null
     s.offCursor = this.api.onCursor?.((c) => this.queueCursor(s, c)) ?? null
     this.info(s)
+    this.emit()
+  }
+
+  // Aparelho pedindo para responder a avisos de administrador: o Windows pergunta na tela deste PC, com o codigo dele.
+  async allowAdmin(s, { key }) {
+    const r = await this.api.pc('adminsetup', { key, name: s.name })
+    if (r?.error) throw new Error(r.error)
+    writeTrusted(readTrusted().map((t) => (t.device === s.device ? { ...t, admin: key } : t)))
+    this.emit()
+    return true
+  }
+  // Tira de todos e remove o servico do Windows.
+  async adminOff() {
+    const r = await this.api.pc('adminoff')
+    if (r?.error) return
+    writeTrusted(readTrusted().map(({ admin: _, ...t }) => t))
     this.emit()
   }
 
@@ -424,7 +444,7 @@ export class RemoteHost {
   info(s) {
     if (this.session !== s || s.ctl?.readyState !== 'open' || !s.stream) return
     s.ctl.send(JSON.stringify({ t: 'info', name: this.name, screens: this.meta().screens, screen: s.sourceId, quality: s.quality, audio: s.audio, cursor: s.stream.visorCursor ?? 'video',
-      ...(s.desk ? { caps: ['desk', 'edit', 'sync', 'privacy'], macs: this.macs, state: this.pcState, privacy: !!s.privacy } : {}) }))
+      ...(s.desk ? { caps: ['desk', 'edit', 'sync', 'privacy', ...(this.api.adminSend ? ['admin'] : [])], macs: this.macs, state: this.pcState, privacy: !!s.privacy } : {}) }))
   }
 
   // O helper relata o cursor a ~250 Hz; em rede movel isso custava ~0,3 Mb/s. Vai so a posicao mais nova, a 60 Hz
@@ -478,6 +498,7 @@ export class RemoteHost {
         if (s.paused) input({ t: 'release' })
         return this.tune(s)
       }
+      case 'adm': if (typeof m.d === 'string') this.api.adminSend?.(m.d ? fromB64(m.d) : null); return
       case 'video': { s.hidden = !m.on; return this.tune(s) }
       case 'sync': s.sync = !!m.on; return
       case 'edit': return this.api.edit?.(!!m.on)
@@ -533,6 +554,8 @@ async function setEncoding(sender, values, degradation) {
     await sender.setParameters(params).catch(() => {})
   }
 }
+
+const fromB64 = (text) => { try { return Uint8Array.from(atob(text), (c) => c.charCodeAt(0)) } catch { return new Uint8Array(0) } }
 
 function stopStream(stream) {
   if (!stream) return

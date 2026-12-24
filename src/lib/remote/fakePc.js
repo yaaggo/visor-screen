@@ -1,4 +1,49 @@
 // PC de mentira para #/remoto-teste e tests/browser: mesmas respostas de electron/remote.cjs, com tudo em memoria.
+import { newIdentity, publicOf } from './admin.js'
+
+// visor-service de mentira: mesmo protocolo de electron/capture-rs/src/secure.rs, com uma tela de bloqueio desenhada aqui.
+function fakeService(emit) {
+  const service = newIdentity(), sub = crypto.subtle, utf8 = new TextEncoder()
+  const cat = (...p) => { const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of p) { o.set(x, i); i += x.length } return o }
+  const st = { phones: new Set(), lines: [], secure: false, typed: '', refuse: false }
+  let open, seal, inn, out, view
+  const nonce = (n) => { const iv = new Uint8Array(12); new DataView(iv.buffer).setBigUint64(4, BigInt(n)); return iv }
+  const say = async (kind, data) => { const iv = nonce(out++); emit(new Uint8Array(await sub.encrypt({ name: 'AES-GCM', iv }, seal, cat(Uint8Array.of(kind), data)))) }
+  const paint = async () => {
+    if (!view || !st.secure) return
+    const c = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 }), g = c.getContext('2d')
+    g.fillStyle = '#20262c'; g.fillRect(0, 0, 1280, 720); g.fillStyle = '#fff'; g.textAlign = 'center'
+    g.font = '600 34px system-ui'; g.fillText('Yago', 640, 330); g.fillStyle = '#ffffff22'; g.fillRect(480, 370, 320, 48)
+    g.fillStyle = '#fff'; g.font = '26px system-ui'; g.fillText('\u2022'.repeat(st.typed.length) || 'Senha', 640, 402)
+    const jpeg = new Uint8Array(await (await new Promise((f) => c.toBlob(f, 'image/jpeg', .8))).arrayBuffer())
+    await say(1, cat(Uint8Array.of(0, 5, 208, 2), jpeg)) // 1280 x 720
+  }
+  return {
+    st,
+    setSecure(on) { st.secure = on; if (seal) void say(2, utf8.encode(on ? 'secure' : 'normal')).then(paint) },
+    async open(hello) {
+      const phone = hello.slice(0, 65), hex = [...phone].map((b) => b.toString(16).padStart(2, '0')).join('')
+      if (!st.phones.has(hex)) throw new Error('Este celular não está autorizado')
+      const mine = await service, once = await newIdentity(), reply = cat(await publicOf(mine), await publicOf(once))
+      const other = await sub.importKey('raw', phone, { name: 'ECDH', namedCurve: 'P-256' }, false, [])
+      const bits = async (k) => new Uint8Array(await sub.deriveBits({ name: 'ECDH', public: other }, k.privateKey, 256))
+      const base = await sub.importKey('raw', cat(await bits(mine), await bits(once)), 'HKDF', false, ['deriveKey'])
+      const salt = await sub.digest('SHA-256', cat(hello, reply))
+      const key = (info, use) => sub.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info: utf8.encode(info) }, base, { name: 'AES-GCM', length: 256 }, false, [use])
+      open = await key('visor-admin phone', 'decrypt'); seal = await key('visor-admin service', 'encrypt')
+      inn = out = 0; view = false
+      return reply
+    },
+    async send(data) {
+      if (!data) { seal = open = null; return }
+      const line = new TextDecoder().decode(await sub.decrypt({ name: 'AES-GCM', iv: nonce(inn++) }, open, data))
+      st.lines.push(line)
+      if (line.startsWith('view')) { view = line !== 'view 0'; await say(2, utf8.encode(st.secure ? 'secure' : 'normal')); await paint() }
+      if (line.startsWith('text ')) { st.typed += line.slice(5); await paint() }
+    },
+  }
+}
+
 export function createFakePc() {
   const now = Date.now(), H = 3600e3, home = 'C:\\Users\\teste'
   const text = (s) => new TextEncoder().encode(s)
@@ -22,7 +67,13 @@ export function createFakePc() {
   const apps = ['Bloco de notas', 'Calculadora', 'Brave', 'Discord', 'Excel', 'Explorador de Arquivos', 'Paint', 'Photoshop', 'Spotify', 'Steam', 'Visual Studio Code', 'Word', ...Array.from({ length: 60 }, (_, i) => 'Programa ' + (i + 1))].map((n) => ({ id: 'app.' + n, name: n }))
   const puts = new Map(), events = new Set(), senders = new Set()
   const st = { log: [], volume: { level: 42, mute: false }, playing: true, pos: 61_000, clipFiles: [], tree, puts, windows, emit: (e) => { for (const f of events) f(e) }, send: (files) => { for (const f of senders) f(files) }, slow: 0 }
+  const datas = new Set(), service = fakeService((d) => { for (const f of datas) f(d) })
+  let sending = Promise.resolve()
+  st.service = service
   const calls = {
+    adminstatus: () => ({ available: true, on: service.st.phones.size > 0, version: 1, phones: [...service.st.phones] }),
+    adminsetup: async ({ key }) => { await new Promise((f) => setTimeout(f, st.slowSetup ?? 50)); if (service.st.refuse) throw new Error('Recusado no PC'); service.st.phones.add(key); return true },
+    adminopen: ({ hello }) => service.open(hello), adminforget: ({ key }) => service.st.phones.delete(key), adminoff: () => { service.st.phones.clear(); return true },
     windows: () => windows.map((w) => ({ ...w })), shots: () => Object.fromEntries(windows.filter((w) => !w.min).map((w, i) => [w.id, pic(14 + i * 9, 320, 200)])),
     win: ({ op, id }) => {
       if (op === 'close') windows.splice(windows.findIndex((w) => w.id === id), 1)
@@ -59,8 +110,9 @@ export function createFakePc() {
       pc: async (method, args) => {
         if (method !== 'write' && method !== 'read') st.log.push([method, args])
         if (st.slow) await new Promise((r) => setTimeout(r, st.slow))
-        try { return { value: structuredClone(calls[method](args ?? {})) } } catch (e) { return { error: e.message } }
+        try { return { value: structuredClone(await calls[method](args ?? {})) } } catch (e) { return { error: e.message } }
       },
+      adminSend: (d) => { sending = sending.then(() => service.send(d)).catch(() => { for (const f of datas) f(null) }) }, onAdminData: (fn) => { datas.add(fn); return () => datas.delete(fn) },
       macs: async () => ['aa:bb:cc:dd:ee:ff'], edit: (on) => st.log.push(['edit', on]), privacy: (on) => st.log.push(['privacy', on]),
       onEvent: (fn) => { events.add(fn); return () => events.delete(fn) }, onSend: (fn) => { senders.add(fn); return () => senders.delete(fn) },
     },

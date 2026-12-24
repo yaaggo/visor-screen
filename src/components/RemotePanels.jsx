@@ -2,20 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AppWindow, ArrowDownUp, BatteryCharging, BatteryMedium, Camera, ChevronsUpDown, ClipboardCopy, ClipboardPaste, Command, Copy, CornerDownLeft, Cpu, EyeOff,
   Files, Gauge, Globe, Hand, HardDrive, Keyboard, LayoutGrid, Lock, Maximize, Maximize2, MemoryStick, Minus, Monitor, MonitorDown, MonitorOff, Moon, Mouse, MousePointer2,
-  MoveHorizontal, MoveVertical, Music, Pause, Pin, PinOff, Play, Plus, Power, RotateCcw, RotateCw, Search, Send, Settings2, SkipBack, SkipForward, SquareX, Trash2,
+  MoveHorizontal, MoveVertical, Music, Pause, Pin, PinOff, Play, Plus, Power, RotateCcw, RotateCw, Search, Send, Settings2, ShieldCheck, SkipBack, SkipForward, SquareX, Trash2,
   Type, Volume1, Volume2, VolumeX, X, ZoomIn,
 } from 'lucide-react'
 import { VK, charToVk } from '../lib/remote/keys.js'
 import { QUALITIES, estimateMBh } from '../lib/remote/shared.js'
 import { canRotate, readClipboard, writeClipboard } from '../lib/remote/device.js'
 import { usePref } from '../lib/remote/prefs.js'
-import { Confirm, Empty, Group, Loading, Menu, Row, Slider, Switch, fmtGB, fmtSize, plain, useDesk } from './remoteUi.jsx'
+import { Confirm, Empty, Group, Loading, Menu, Row, Seeker, Slider, Switch, fmtGB, fmtSize, plain, useDesk } from './remoteUi.jsx'
 
 // Paineis da sessao do controle remoto. `s` = { client, c, desk, open, close, combo, key, toast, act } (RemoteSession.jsx).
 
 export const PANELS = {
   home: 'Painel', windows: 'Janelas', files: 'Arquivos', transfers: 'Transferências', apps: 'Programas', keys: 'Atalhos', clip: 'Texto',
-  perf: 'Desempenho', power: 'Energia', settings: 'Ajustes', quality: 'Qualidade', screens: 'Telas', gestures: 'Gestos',
+  perf: 'Desempenho', power: 'Energia', settings: 'Ajustes', quality: 'Qualidade', screens: 'Telas', gestures: 'Gestos', admin: 'Avisos e bloqueio',
 }
 
 // ---------------------------------------------------------------- painel inicial
@@ -278,7 +278,7 @@ export function PowerPanel({ s }) {
   }
   const items = [
     s.desk && ['screenoff', <MonitorOff size={18}/>, 'Apagar o monitor', 'Volta ao mexer no mouse'],
-    ['lock', <Lock size={18}/>, 'Bloquear', 'A senha só entra no PC'],
+    ['lock', <Lock size={18}/>, 'Bloquear', s.c.adminOn ? 'Dá para desbloquear por aqui' : 'A senha só entra no PC'],
     s.desk && ['sleep', <Moon size={18}/>, 'Suspender', 'Acorda no PC ou pela mesma rede'],
     s.desk && ['restart', <RotateCcw size={18}/>, 'Reiniciar', 'O acesso volta depois de entrar no Windows'],
     s.desk && ['shutdown', <Power size={18}/>, 'Desligar', 'Fecha tudo sem salvar'],
@@ -311,11 +311,35 @@ export function SettingsPanel({ s }) {
       <Row icon={<MoveVertical size={18}/>} title="Rolagem" right={<Slider label="Velocidade da rolagem" value={scroll} min={0.4} max={2.6} step={0.2} onChange={setScroll}/>}/>
       <Row icon={<Command size={18}/>} title="Gestos" go onClick={() => s.open('gestures')}/>
     </Group>}
+    {s.c.caps?.includes('admin') && <Group label="Acesso total">
+      <Row icon={<ShieldCheck size={18}/>} title="Avisos e bloqueio" sub={s.c.adminOn ? 'Ativado neste celular' : 'Responder ao Windows e desbloquear o PC'} go onClick={() => s.open('admin')}/>
+    </Group>}
     {s.desk && <Group label="Automático">
       {!s.fine && <Row icon={<Keyboard size={18}/>} title="Teclado ao tocar em texto" right={<Switch on={auto} label="Teclado automático" onChange={(on) => { setAuto(on); client.sendCtl({ t: 'edit', on }) }}/>}/>}
       <Row icon={<Files size={18}/>} title="Copiou no PC, copia aqui" right={<Switch on={sync} label="Área de transferência automática" onChange={(on) => { setSync(on); client.sendCtl({ t: 'sync', on }) }}/>}/>
     </Group>}
   </>
+}
+// Autorizar este celular a responder a avisos de administrador e a desbloquear o PC. A aprovacao e na tela do PC.
+export function AdminPanel({ s }) {
+  const [code, setCode] = useState(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { s.client.adminCode().then(setCode, () => setCode('')) }, [s.client])
+  const { adminOn, adminNote } = s.c
+  const on = adminOn && !adminNote
+  const start = async () => {
+    setBusy(true)
+    try { await s.client.setupAdmin(); s.toast('Ativado') } catch (e) { s.toast(e.message) } finally { setBusy(false) }
+  }
+  return <div className="rc-admin">
+    <span className="rc-admin-mark">{busy ? <Seeker size={52}/> : on ? <ShieldCheck size={34} strokeWidth={1.6}/> : <Lock size={32} strokeWidth={1.6}/>}</span>
+    <b>{busy ? 'Aprove no PC' : on ? 'Ativado neste celular' : 'Ainda desativado'}</b>
+    {busy ? <><b className="rc-code mono">{code}</b><small>O Windows pergunta duas vezes. Confira se o código é o mesmo.</small></>
+      : on ? <small>Avisos de administrador e a tela de bloqueio aparecem aqui.</small>
+        : <><small>{adminNote ?? 'Você precisa estar no PC para aprovar.'}</small><small>Quem usar este celular desbloqueado terá controle total do computador.</small></>}
+    {!busy && (on ? <Confirm className="rc-danger" ask="Desativar mesmo?" onConfirm={() => s.client.forgetAdmin()}>Desativar neste celular</Confirm>
+      : <button className="rc-soft rc-primary" disabled={!code} onClick={start}>Ativar</button>)}
+  </div>
 }
 export function QualityPanel({ s }) {
   const now = s.c.info?.quality ?? s.client.quality

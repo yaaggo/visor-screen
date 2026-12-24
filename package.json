@@ -1,7 +1,7 @@
 {
   "name": "visor-screen",
   "private": true,
-  "version": "1.29.0",
+  "version": "1.30.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -65,6 +65,10 @@
       {
         "from": "electron/capture-rs/target/release/visor-input.exe",
         "to": "bin/visor-input.exe"
+      },
+      {
+        "from": "electron/capture-rs/target/release/visor-service.exe",
+        "to": "bin/visor-service.exe"
       }
     ],
     "win": {
@@ -86,6 +90,7 @@
     },
     "nsis": {
       "oneClick": true,
+      "include": "electron/installer.nsh",
       "perMachine": false,
       "artifactName": "Visor-Setup-${version}.${ext}"
     },

@@ -10,12 +10,11 @@ const path = require('node:path')
 const { app, clipboard, dialog, ipcMain, Notification, powerMonitor, powerSaveBlocker, screen } = require('electron')
 const files = require('./files.cjs')
 const createPc = require('./pc.cjs')
+const createAdmin = require('./admin.cjs')
 const { screenSources } = require('./screens.cjs')
 
-const exe = () =>
-  app.isPackaged
-    ? path.join(process.resourcesPath, 'bin', 'visor-input.exe')
-    : path.join(__dirname, 'capture-rs', 'target', 'release', 'visor-input.exe')
+const bin = (name) => (app.isPackaged ? path.join(process.resourcesPath, 'bin', name) : path.join(__dirname, 'capture-rs', 'target', 'release', name))
+const exe = () => bin('visor-input.exe')
 
 const available = () => process.platform === 'win32' && existsSync(exe())
 
@@ -138,6 +137,8 @@ function registerRemote(getWin) {
   }
 
   const pc = createPc({ exe, query, getRect: () => session.rect })
+  // Avisos de administrador e tela de bloqueio: bytes cifrados entre o celular e o visor-service.
+  const admin = createAdmin({ exe: () => bin('visor-service.exe'), emit: (data) => getWin()?.webContents.send('remote:admin-data', data) })
   const battery = () => ({ onBattery: powerMonitor.isOnBatteryPower() })
 
   // Tudo o que o celular pode pedir alem de mouse e teclado. So com uma sessao aberta.
@@ -155,16 +156,19 @@ function registerRemote(getWin) {
     clip: async () => { const c = await readClip(); return c?.files ? { files: await files.outgoing(c.files) } : c },
     clipfiles: async (a) => { for (const p of a.paths) await files.stat(p); return query('setfiles ' + a.paths.map((p) => path.normalize(p)).join('\t')) },
     clipimage: () => clipImage(),
+    adminstatus: () => admin.status(), adminsetup: (a) => admin.setup(a.key, a.name), adminopen: (a) => admin.open(a.hello),
+    adminforget: (a) => admin.forget(a.key), adminoff: () => admin.remove(),
     cancelall: () => { files.cleanZips(); return files.cancelAll() },
   }
   ipcMain.handle('remote:pc', async (e, name, args) => {
-    // Depois do fim da sessao so resta limpar o que ficou pela metade.
-    if (!fromMain(e) || !Object.hasOwn(CALLS, name) || (!session && name !== 'cancelall')) return { error: 'Sem sessão' }
+    // Sem sessao, so limpar o que ficou pela metade e ver ou tirar o acesso dado aos celulares.
+    if (!fromMain(e) || !Object.hasOwn(CALLS, name) || (!session && !['cancelall', 'adminstatus', 'adminforget', 'adminoff'].includes(name))) return { error: 'Sem sessão' }
     try { return { value: await CALLS[name](args ?? {}) } } catch (err) {
       if (!err?.shown) console.warn('[visor] remote', name, err?.message)
       return { error: files.message(err) }
     }
   })
+  ipcMain.on('remote:admin-send', (e, data) => { if (!fromMain(e) || !session) return; if (data) admin.send(data); else admin.close() })
   ipcMain.handle('remote:macs', (e) => (fromMain(e) ? pc.macs() : []))
   ipcMain.on('remote:edit', (e, on) => { if (fromMain(e) && session) { session.edit = !!on; write('edit ' + (on ? 1 : 0)) } })
   ipcMain.on('remote:privacy', (e, on) => { if (fromMain(e) && session) { session.privacy = !!on; write('privacy ' + (on ? 1 : 0)) } })
@@ -197,6 +201,7 @@ function registerRemote(getWin) {
     for (const done of queries.values()) done(null)
     queries.clear()
     pc.stop()
+    admin.close()
     session = null
     ownText = null
     if (awake !== null) { powerSaveBlocker.stop(awake); awake = null }
@@ -211,10 +216,11 @@ function registerRemote(getWin) {
     const sources = await screenSources()
     const displays = screen.getAllDisplays()
     const primary = screen.getPrimaryDisplay().id
+    const at = (d) => { const r = rectOf(d.id); return { x: r.x, y: r.y } }
     return sources.map((s, i) => {
       const d = displays.find((x) => String(x.id) === String(s.display_id)) ?? displays[i] ?? displays[0]
       const size = d ? { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) } : {}
-      return { sourceId: s.id, displayId: String(d?.id ?? s.display_id), name: `Tela ${i + 1}`, primary: d?.id === primary, ...size }
+      return { sourceId: s.id, displayId: String(d?.id ?? s.display_id), name: `Tela ${i + 1}`, primary: d?.id === primary, ...size, ...(d && at(d)) }
     })
   })
 

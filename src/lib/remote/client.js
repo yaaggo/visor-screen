@@ -9,6 +9,7 @@ import { hostsIn, remoteBus } from './bus.js'
 import { defaultQuality, deviceIdentity, quality, rememberHost, rid } from './shared.js'
 import { jsonReader, sendJson } from './transfer.js'
 import { Transfers } from './transfers.js'
+import { AdminLink, codeOf, deviceIdentity as adminIdentity, linesFor, pinOf, publicOf, setPin, toHex } from './admin.js'
 
 const loadIce = createIceLoader(`${API_BASE}/api/turn`)
 const HELLO_EVERY_MS = 2500
@@ -20,6 +21,8 @@ const GIVE_UP_MS = 90000        // com a pagina visivel
 const TEXT_CHUNK = 400          // o PC aceita ate 500 caracteres por mensagem de texto
 const MAX_CLIP = 60_000        // uma mensagem do DataChannel leva ate 256 KB
 const CALL_MS = 20000
+const ADMIN_CALL_MS = 180000    // alguem precisa aprovar na tela do PC
+const ADMIN_IDLE_MS = 20000     // o canal com o servico fecha depois de a tela protegida sair
 const MAX_CLIPS = 20
 const EMPTY_STATS = { bytes: 0, mbps: 0, rtt: null, fps: null, width: null, height: null }
 const RESUMABLE = new Set(['timeout', 'error'])
@@ -53,6 +56,9 @@ export class RemoteClient {
     this.edit = null    // campo de texto em foco no PC: { x, y, h }
     this.privacy = false
     this.videoHidden = false
+    this.admin = null
+    this.secureView = false
+    this.adminNote = null // por que nao abriu
     this.resuming = false
     this.tries = 0
     this.audioOn = false
@@ -66,6 +72,7 @@ export class RemoteClient {
       status: this.bus?.status ?? null, hosts: this.hosts, state: this.state, code: this.code, target: this.target,
       stream: this.stream, info: this.info, stats: { ...this.stats }, clip: this.clip, clips: this.clips,
       pcState: this.pcState, privacy: this.privacy, caps: this.caps,
+      adminOn: this.adminOn, adminNote: this.adminNote, secureView: !!this.secureView,
     })
   }
 
@@ -292,7 +299,7 @@ export class RemoteClient {
     } else if (m.t === 'info') {
       this.info = m
       this.screen = m.screen
-      if (m.state) this.pcState = m.state
+      if (m.state) this.onPcState(m.state)
       this.privacy = !!m.privacy
       if (m.caps) rememberHost({ hostId: this.target?.hostId, name: m.name, macs: m.macs })
       // Conexao nova: o PC volta a saber o que este aparelho quer receber.
@@ -307,6 +314,7 @@ export class RemoteClient {
         this.called = this.data
         this.transfers.resume()
         this.fire({ t: 'ready' })
+        if (this.pcState !== 'ok') void this.openAdmin()
       }
       // O PC reiniciou no meio da sessao: o som volta como estava.
       if (this.audioOn && !m.audio && !this.audioAsked) { this.audioAsked = true; this.sendCtl({ t: 'audio', on: true }) }
@@ -317,7 +325,7 @@ export class RemoteClient {
       this.remember(text, 'pc')
       this.fire({ t: 'clip', text, auto: !!m.auto })
       this.emit()
-    } else if (m.t === 'state') { this.pcState = m.state; this.emit() }
+    } else if (m.t === 'state') { this.onPcState(m.state); this.emit() }
     else if (m.t === 'edit') { this.edit = m.on ? { x: m.x, y: m.y, h: m.h } : null; this.fire(m) }
     else if (m.t === 'copied') this.fire(m)
   }
@@ -330,6 +338,100 @@ export class RemoteClient {
     if (!text.trim()) return
     this.clips = [{ text, from, at: Date.now() }, ...this.clips.filter((c) => c.text !== text)].slice(0, MAX_CLIPS)
   }
+
+  // ---------- avisos de administrador e tela de bloqueio (admin.js) ----------
+
+  // Este aparelho ja foi autorizado neste PC.
+  get adminOn() { return !!this.target && !!pinOf(this.target.hostId) }
+
+  // O que estava apertado por um caminho nao seria solto pelo outro.
+  onPcState(state) {
+    if (state === this.pcState) return
+    this.sendCtl({ t: 'release' })
+    this.pcState = state
+    clearTimeout(this.adminTimer)
+    if (state !== 'ok') void this.openAdmin()
+    else this.adminTimer = setTimeout(() => this.closeAdmin(), ADMIN_IDLE_MS)
+  }
+
+  async openAdmin() {
+    if (this.admin || this.adminOpening || !this.adminOn || !this.canCall || !this.caps.includes('admin')) return
+    this.adminOpening = true
+    const identity = await adminIdentity().catch(() => null)
+    this.adminOpening = false
+    if (this.admin || !identity || !this.canCall) return
+    const link = this.admin = new AdminLink({
+      identity, pin: pinOf(this.target.hostId),
+      exchange: (hello) => this.rpc('adminopen', { hello: [...hello] }),
+      send: (data) => this.sendPlain({ t: 'adm', d: btoa(String.fromCharCode(...data)) }),
+      onMessage: (kind, data) => { if (this.admin === link) this.onAdmin(kind, data) },
+      onEnd: () => { if (this.admin === link) { this.closeAdmin(); this.emit() } },
+    })
+    try {
+      await link.open()
+      if (this.admin !== link) return
+      const s = this.info?.screens?.find((x) => x.sourceId === this.info.screen)
+      if (s?.width) link.command(`rect ${s.x ?? 0} ${s.y ?? 0} ${s.width} ${s.height}`)
+      link.command('view 1')
+      this.adminNote = null
+    } catch (error) {
+      if (this.admin === link) this.closeAdmin()
+      if (!error.lost) this.adminNote = error.message
+    }
+    this.emit()
+  }
+  closeAdmin() {
+    clearTimeout(this.adminTimer)
+    const link = this.admin
+    this.admin = null
+    this.secureView = false
+    if (!link) return
+    link.live = false
+    this.sendPlain({ t: 'adm', d: '' }) // o servico encerra o agente
+  }
+  onAdminData(bytes) { this.admin?.receive(bytes.length ? bytes : null) }
+  onAdmin(kind, data) {
+    if (kind === 2) {
+      const secure = new TextDecoder().decode(data) === 'secure'
+      if (!secure && this.secureView) { this.secureView = false; this.emit() }
+      return
+    }
+    if (kind !== 1) return
+    const view = new DataView(data.buffer, data.byteOffset), link = this.admin
+    // A proxima imagem so vem depois desta desenhada: em rede ruim, menos quadros em vez de atraso.
+    const drawn = () => { if (this.admin === link) link.command('next') }
+    if (!this.secureView) { this.secureView = true; this.emit() }
+    this.fire({ t: 'secure', width: view.getUint16(0, true), height: view.getUint16(2, true), image: new Blob([data.subarray(4)], { type: 'image/jpeg' }), drawn })
+  }
+  // Mouse e teclado vao pelo canal cifrado enquanto o Windows ignora o caminho normal.
+  viaAdmin(m) {
+    if (this.pcState === 'ok' || !this.admin?.live) return false
+    const lines = linesFor(m)
+    if (!lines) return false
+    for (const line of lines) this.admin.command(line)
+    return true
+  }
+
+  // Pede a autorizacao; quem esta no PC confere o codigo e aprova.
+  async adminCode() { return codeOf(await publicOf(await adminIdentity())) }
+  async setupAdmin() {
+    const { hostId } = this.target
+    const identity = await adminIdentity(), key = toHex(await publicOf(identity))
+    await this.rpc('adminsetup', { key })
+    // Primeira conversa com o servico recem-instalado: guarda a chave dele. So vale se ele provar que a tem.
+    this.closeAdmin()
+    const link = new AdminLink({ identity, exchange: (hello) => this.rpc('adminopen', { hello: [...hello] }), send: (d) => this.sendPlain({ t: 'adm', d: btoa(String.fromCharCode(...d)) }), onMessage: () => link.proved?.() })
+    this.admin = link
+    try {
+      await link.open()
+      await new Promise((resolve, reject) => { link.proved = resolve; link.onEnd = () => reject(new Error('Não deu certo')); link.command('view 0'); setTimeout(() => reject(new Error('O PC não respondeu')), 10000) })
+      setPin(hostId, link.service)
+    } finally { this.closeAdmin() }
+    this.adminNote = null
+    if (this.pcState !== 'ok') void this.openAdmin()
+    this.emit()
+  }
+  forgetAdmin() { setPin(this.target?.hostId, null); this.closeAdmin(); this.emit() }
 
   // ---------- pedidos ao PC ----------
 
@@ -344,7 +446,7 @@ export class RemoteClient {
     const id = ++this.nextCall
     return new Promise((resolve, reject) => {
       // Compactar e listar programas pela primeira vez demoram.
-      const timer = setTimeout(() => { this.calls.delete(id); reject(new Error('O PC não respondeu')) }, name === 'zip' ? 600000 : CALL_MS)
+      const timer = setTimeout(() => { this.calls.delete(id); reject(new Error('O PC não respondeu')) }, name === 'zip' ? 600000 : name === 'adminsetup' ? ADMIN_CALL_MS : CALL_MS)
       this.calls.set(id, { resolve, reject, timer, lost })
       if (!this.sendData({ t: 'rpc', id, m: name, a: args })) { clearTimeout(timer); this.calls.delete(id); reject(lost()) }
     })
@@ -391,9 +493,11 @@ export class RemoteClient {
 
   // ---------- comandos ----------
 
-  sendCtl(m) { if (this.ctl?.readyState === 'open') this.ctl.send(JSON.stringify(m)) }
+  sendCtl(m) { if (!this.viaAdmin(m)) this.sendPlain(m) }
+  sendPlain(m) { if (this.ctl?.readyState === 'open') this.ctl.send(JSON.stringify(m)) }
   // Posicoes: o canal rapido perde e embaralha pacotes, entao vao numeradas; cheio, descarta (a proxima substitui).
   sendMove(m) {
+    if (this.viaAdmin(m)) return
     if (this.move?.readyState !== 'open') return this.sendCtl(this.numbered(m))
     if (this.move.bufferedAmount < 16384) this.move.send(JSON.stringify(this.numbered(m)))
   }
@@ -444,6 +548,7 @@ export class RemoteClient {
     this.earlyIce = null
     this.pos = 0
     if (this.ctl) this.ctl.onclose = this.ctl.onopen = null
+    this.closeAdmin()
     const { pc } = this
     this.pc = this.ctl = this.move = this.data = this.greeted = this.called = null
     this.edit = null

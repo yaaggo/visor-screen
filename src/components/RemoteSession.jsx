@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, Hand, Keyboard, KeyboardOff, LayoutGrid, Loader2, Lock, Monitor, MousePointer2, ShieldAlert, Signal, X,
+  AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, Hand, Keyboard, KeyboardOff, LayoutGrid, Lock, Monitor, MousePointer2, ShieldAlert, Signal, X,
   ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { desktop } from '../lib/env.js'
@@ -9,9 +9,9 @@ import { bindGestures } from '../lib/remote/gestures.js'
 import { renderLowLatency } from '../lib/remote/render.js'
 import { buzz, canShare, pickFiles, readClipboard, rotate, saveImage, shareFile, showKeyboard, writeClipboard } from '../lib/remote/device.js'
 import { pref, setPref, usePref } from '../lib/remote/prefs.js'
-import { AppsPanel, ClipPanel, GesturesPanel, HomePanel, KeysPanel, PANELS, PerfPanel, PowerPanel, QualityPanel, ScreensPanel, SettingsPanel, WindowsPanel } from './RemotePanels.jsx'
+import { AdminPanel, AppsPanel, ClipPanel, GesturesPanel, HomePanel, KeysPanel, PANELS, PerfPanel, PowerPanel, QualityPanel, ScreensPanel, SettingsPanel, WindowsPanel } from './RemotePanels.jsx'
 import { FilesPanel, TransfersPanel, transferSum, useTransfers } from './RemoteFiles.jsx'
-import { Sheet } from './remoteUi.jsx'
+import { Seeker, Sheet } from './remoteUi.jsx'
 
 // Sessao do controle remoto em tela cheia. Retrato: imagem no alto e o resto da tela livre para o dedo. Paisagem: imagem
 // inteira e a barra na lateral, fora dela. Numa queda a ultima imagem fica na tela ate reconectar.
@@ -38,9 +38,9 @@ const CSS_CURSOR = { arrow: 'default', text: 'text', hand: 'pointer', wait: 'wai
 
 const VIEWS = {
   home: HomePanel, windows: WindowsPanel, files: FilesPanel, transfers: TransfersPanel, apps: AppsPanel, keys: KeysPanel, clip: ClipPanel, perf: PerfPanel, power: PowerPanel,
-  settings: SettingsPanel, quality: QualityPanel, screens: ScreensPanel, gestures: GesturesPanel,
+  settings: SettingsPanel, quality: QualityPanel, screens: ScreensPanel, gestures: GesturesPanel, admin: AdminPanel,
 }
-const UP = { apps: 'home', keys: 'home', clip: 'home', perf: 'home', power: 'home', settings: 'home', quality: 'settings', screens: 'settings', gestures: 'settings', transfers: 'files' }
+const UP = { apps: 'home', keys: 'home', clip: 'home', perf: 'home', power: 'home', settings: 'home', quality: 'settings', screens: 'settings', gestures: 'settings', admin: 'settings', transfers: 'files' }
 const TALL = new Set(['files', 'transfers', 'apps', 'windows']) // abrem a folha inteira
 // Sem isto o WebView do Android mostra um botao de play cinza ate o primeiro quadro.
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
@@ -59,9 +59,10 @@ function useMedia(query) {
 }
 
 export default function RemoteSession({ client, c }) {
-  const stage = useRef(null), view = useRef(null), video = useRef(null), canvas = useRef(null)
+  const stage = useRef(null), view = useRef(null), video = useRef(null), canvas = useRef(null), guard = useRef(null)
   const curEl = useRef(null), curPath = useRef(null), hud = useRef(null), map = useRef(null)
   const dims = useRef(null) // tamanho do quadro quando desenhado no canvas
+  const plainDims = useRef(null) // o da imagem normal, enquanto a tela protegida (UAC, bloqueio) esta por cima
   const cursor = useRef({ x: 0.5, y: 0.5, k: 'arrow', local: 0, known: false }) // previsto (0..1); known = o PC ja disse onde ele esta
   const kbd = useRef(null)
   const tf = useRef({ s: 1, x: 0, y: 0 })
@@ -91,7 +92,7 @@ export default function RemoteSession({ client, c }) {
   useEffect(() => {
     if (!c.stream || !canvas.current) return
     let got = false
-    const stop = renderLowLatency(c.stream, canvas.current, (w, h) => { got = true; dims.current = { w, h }; setShown(true); apply(tf.current) })
+    const stop = renderLowLatency(c.stream, canvas.current, (w, h) => { got = true; plainDims.current = { w, h }; if (!client.secureView) dims.current = { w, h }; setShown(true); apply(tf.current) })
     setOnCanvas(!!stop)
     // Conectado e nada no canvas (WebView sem suporte de verdade): volta para o <video>.
     const fallback = stop && setTimeout(() => { if (!got && !client.videoHidden) { stop(); setOnCanvas(false) } }, 6000)
@@ -280,7 +281,8 @@ export default function RemoteSession({ client, c }) {
   // Com zoom, a vista acompanha o cursor (margem de 18%).
   const infoRef = useRef(c.info)
   infoRef.current = c.info
-  const overlay = () => infoRef.current?.cursor === 'overlay'
+  // Na tela protegida o cursor nunca vem na imagem.
+  const overlay = () => client.secureView || infoRef.current?.cursor === 'overlay'
   const modeRef = useRef(mode)
   modeRef.current = mode
   const reveal = (nx, ny) => {
@@ -451,6 +453,8 @@ export default function RemoteSession({ client, c }) {
 
   // ---- acoes rapidas (painel inicial, arquivos, avisos)
   const pasteText = (text, enter = false) => {
+    // Senha do Windows: digitada, sem passar pela area de transferencia nem pelo historico.
+    if (client.pcState !== 'ok') { client.sendText(text); if (enter) tap(VK.ENTER); return setPanel(null) }
     client.sendClip(text)
     setTimeout(() => { combo([VK.CTRL, VK.V]); if (enter) setTimeout(() => tap(VK.ENTER), 120) }, 120)
     setPanel(null)
@@ -477,7 +481,7 @@ export default function RemoteSession({ client, c }) {
       if (files.length) void upload(files)
     },
     shot: () => {
-      const source = onCanvas ? canvas.current : video.current, out = document.createElement('canvas')
+      const source = client.secureView ? guard.current : onCanvas ? canvas.current : video.current, out = document.createElement('canvas')
       out.width = dims.current?.w || source.videoWidth; out.height = dims.current?.h || source.videoHeight
       out.getContext('2d').drawImage(source, 0, 0)
       const name = `Tela ${stamp()}.png`
@@ -508,14 +512,32 @@ export default function RemoteSession({ client, c }) {
       else if (!e.on && typing && auto.current) closeKeyboard()
     } else if (e.t === 'shared') void upload(e.files)
     else if (e.t === 'notice') say(e.text)
+    else if (e.t === 'secure') {
+      try {
+        const image = await createImageBitmap(e.image), el = guard.current
+        if (el && client.secureView) {
+          const fresh = dims.current?.w !== e.width || dims.current?.h !== e.height || el.width !== e.width
+          if (fresh) { el.width = e.width; el.height = e.height; dims.current = { w: e.width, h: e.height } }
+          el.getContext('2d', { alpha: false }).drawImage(image, 0, 0)
+          if (fresh) { setShown(true); apply(tf.current) }
+        }
+        image.close()
+      } finally { e.drawn() }
+    }
   }
   useEffect(() => client.onEvent((e) => void onEvent.current(e)), [client])
   // Primeira vez: onde ver os gestos.
   useEffect(() => {
-    if (!live || fine || pref('remoteHinted')) return
+    if (!shown || fine || pref('remoteHinted')) return
     const t = setTimeout(() => { setPref('remoteHinted', true); say('Conheça os gestos', { label: 'Ver', run: () => setPanel('gestures') }) }, 1500)
     return () => clearTimeout(t)
-  }, [live, fine, say])
+  }, [shown, fine, say])
+
+  // Tela protegida entrou ou saiu: a vista volta ao tamanho da imagem da vez.
+  useEffect(() => {
+    if (c.secureView) { cursor.current.known = true; if (cursor.current.k === 'none') cursor.current.k = 'arrow' } else if (plainDims.current) dims.current = plainDims.current
+    apply({ s: 1, x: 0, y: 0 })
+  }, [c.secureView]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- paineis
   const [full, setFull] = useState(client.videoHidden)
@@ -532,18 +554,22 @@ export default function RemoteSession({ client, c }) {
   const toggle = (name) => { kbd.current?.blur(); setPanel((p) => (p === name || (name === 'home' && p && p !== 'files' && p !== 'transfers' && p !== 'windows') || (name === 'files' && p === 'transfers') ? null : name)) }
   const files = transferSum(useTransfers(client))
   const screens = c.info?.screens ?? c.target?.screens ?? []
-  const blocked = live && { admin: ['Janela de administrador: use o PC', <ShieldAlert size={14}/>], secure: ['Windows bloqueado ou pedindo permissão', <Lock size={14}/>] }[c.pcState]
+  const allowed = c.adminOn && !c.adminNote // este celular responde ao Windows
+  const blocked = live && !allowed && { admin: ['Janela de administrador', <ShieldAlert size={14}/>], secure: ['Windows bloqueado ou perguntando', <Lock size={14}/>] }[c.pcState]
   const tab = { home: 'home', files: 'files', transfers: 'files', windows: 'windows' }[panel] ?? (panel ? 'home' : null)
 
-  return <div className={'rc-session' + (chrome ? '' : ' is-bare') + (fine ? ' is-fine' : '') + (wide ? ' is-wide' : ' is-tall') + (typing ? ' is-typing' : '')} style={{ '--kb': kb + 'px' }}>
+  return <div className={'rc-session' + (chrome ? '' : ' is-bare') + (fine ? ' is-fine' : '') + (wide ? ' is-wide' : ' is-tall') + (typing ? ' is-typing' : '') + (shown ? '' : live ? ' is-opening' : ' is-connecting')} style={{ '--kb': kb + 'px' }}>
     <div ref={stage} className={'rc-stage mode-' + mode} tabIndex={-1} aria-label="Tela do PC">
       <i className="rc-pad" aria-hidden="true"/>
-      <div ref={view} className={'rc-view' + (onCanvas ? ' on-canvas' : '')}>
+      <div ref={view} className={'rc-view' + (onCanvas ? ' on-canvas' : '') + (c.secureView ? ' is-guarded' : '')}>
         <canvas ref={canvas}/>
+        <canvas ref={guard} className="rc-guard"/>
         <video ref={video} poster={BLANK} autoPlay playsInline muted={!c.info?.audio} onLoadedData={() => { if (!onCanvas) setShown(true) }}/>
       </div>
       <svg ref={curEl} className="rc-cursor" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path ref={curPath} d={ARROW}/></svg>
-      {(!live || !shown) && !(live && panel) && <div className={'rc-wait' + (shown ? ' is-over' : '')} role="status"><Loader2 className="rc-spin" size={22}/><span>{c.state === 'reconnecting' ? 'Reconectando' : c.target?.name}</span></div>}
+      <div className={'rc-wait' + (shown ? ' is-over' : '') + (live && shown ? ' is-gone' : '')} role="status" aria-hidden={live && shown}>
+        <div className="rc-wait-card"><Seeker/><b>{c.target?.name}</b><small>{c.state === 'reconnecting' ? 'Reconectando' : live ? 'Abrindo a tela' : 'Conectando'}</small></div>
+      </div>
     </div>
 
     <textarea ref={kbd} className="rc-kbd" aria-label="Teclado" autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="send"
@@ -557,7 +583,7 @@ export default function RemoteSession({ client, c }) {
         {!fine && <button className="rc-chip" aria-label={zoomed ? 'Tirar zoom' : 'Ampliar'} onClick={() => { before.current = null; if (zoomed) resetZoom(); else { const p = cursor.current; zoomTo(centered(p.x, p.y, wide ? 1.8 : 2.4)) } }}>{zoomed ? <ZoomOut size={16}/> : <ZoomIn size={16}/>}</button>}
       </span>
     </div>
-    {blocked && <div className="rc-banner" role="status">{blocked[1]}{blocked[0]}</div>}
+    {blocked && !panel && <div className="rc-banner" role="status">{blocked[1]}<span>{blocked[0]}</span>{c.caps?.includes('admin') && <button onClick={() => s.open('admin')}>Ativar</button>}</div>}
 
     {zoomed && !fine && !typing && !panel && <div className="rc-map" ref={map} aria-hidden="true" onPointerDown={onMap} onPointerMove={onMap}><canvas/><i/></div>}
     {buttons && !fine && !typing && !panel && <MouseButtons client={client} settle={() => { const p = cursor.current; if (overlay() && p.known) client.sendPos(p.x, p.y) }}/>}

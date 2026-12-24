@@ -39,7 +39,7 @@ Guia para quem usa o app: [TUTORIAL.md](TUTORIAL.md).
 npm run dev                  # web em http://localhost:5173 (lê .env.local)
 npm run desktop:dev          # Electron no Vite dev (deixe o `npm run dev` aberto); perfil separado, convive com o app instalado
 npm run native               # recompila visor-audio.exe (VS 2022 + Windows SDK 10.0.20348+); o .exe é versionado
-npm run native:capture       # recompila visor-capture.exe e visor-input.exe (Rust MSVC); não são versionados
+npm run native:capture       # recompila visor-capture, visor-input e visor-service (Rust MSVC); não são versionados
 npm run test:unit            # node --test, segundos
 npm run test:ui              # Electron invisível + backend simulado
 node tests/browser/run.mjs peers   # uma parte: app | chat | touch | peers | remote (podem rodar em paralelo)
@@ -60,9 +60,11 @@ electron/
   capture.cjs        sessões do visor-capture.exe e texturas compartilhadas; screens.cjs = cache das telas
   audio.cjs          processos do visor-audio.exe
   remote.cjs         controle remoto: visor-input.exe e pedidos do celular; pc.cjs = janelas, programas, energia; files.cjs = arquivos
+  admin.cjs          ponte com o visor-service (UAC e tela de bloqueio): só bytes cifrados; installer.nsh = desinstalação
   background.cjs     bandeja, início com o Windows e "Enviar para"
   clips.cjs, mini.cjs, updates.cjs
-  capture-rs/        Rust: captura (capture.rs, gpu.rs), entrada (bin/visor-input.rs), consultas ao Windows (pc.rs), borda e tela privada (border.rs)
+  capture-rs/        Rust: captura (capture.rs, gpu.rs), entrada (bin/visor-input.rs), consultas ao Windows (pc.rs), borda e tela privada (border.rs),
+                     serviço de administrador (bin/visor-service.rs, secure.rs, agent.rs)
   native/            C++: visor-audio.cpp
 src/lib/
   screen.js          ScreenRoom: presença, sinalização e conexões da sala; voice.js = malha de voz
@@ -91,4 +93,5 @@ scripts/             publish-update.ps1, dist-android.mjs, compare-capture.mjs, 
 - **`MediaStreamTrackGenerator` não tem contrapressão**: limite os quadros em trânsito, senão a imagem atrasa segundos.
 - **Regiões de arrastar no Electron** valem na ordem do DOM: um botão precisa vir depois da barra `drag`, senão não recebe clique.
 - **CSS das partes sob demanda** entra só por `partStyles.js`; importado no componente, a ordem da cascata muda no build.
+- **`visor-service` roda como SYSTEM**: nada no PC pode comandá-lo, só o celular autorizado, cifrado. Não crie atalho pelo Visor.
 - **Medir fps**: confira o uso de CPU antes. Com a máquina a 100% por outro programa, os números não valem.

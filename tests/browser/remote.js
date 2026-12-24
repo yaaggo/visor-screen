@@ -8,7 +8,7 @@
     for (const end = performance.now() + ms; performance.now() < end; await wait(40)) if (await test()) return
     throw new Error('Tempo excedido: ' + what + ' (' + client.state + ')')
   }
-  for (const key of ['visor.remoteTrusted', 'visor.remoteDevice', 'visor.remoteToken', 'visor.remoteHostId']) localStorage.removeItem(key)
+  for (const key of ['visor.remoteTrusted', 'visor.remoteDevice', 'visor.remoteToken', 'visor.remoteHostId', 'visor.remoteAdmin']) localStorage.removeItem(key)
   const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 })
   const g = canvas.getContext('2d')
   const ticker = setInterval(() => { g.fillStyle = `hsl(${performance.now() / 9} 60% 50%)`; g.fillRect(0, 0, 640, 360) }, 40)
@@ -121,6 +121,34 @@
     await until('area automatica', () => client.clip?.text === 'copiado')
     pc.st.emit({ t: 'state', state: 'admin' })
     await until('estado do Windows', () => client.pcState === 'admin')
+
+    // Avisos de administrador: sem autorizacao nada abre; autorizado, comandos e imagem passam cifrados e so por la.
+    result.adminOff = !client.adminOn && !client.admin
+    pc.st.service.st.refuse = true
+    result.adminRefused = await client.setupAdmin().catch((e) => e.message) === 'Recusado no PC' && !client.adminOn
+    pc.st.service.st.refuse = false
+    await client.setupAdmin()
+    let picture = null
+    const offSecure = client.onEvent((e) => { if (e.t === 'secure') { picture = [e.width, e.height, e.image.size]; e.drawn() } })
+    pc.st.service.setSecure(true)
+    pc.st.emit({ t: 'state', state: 'secure' })
+    await until('tela protegida', () => client.secureView && picture)
+    inputs.length = 0
+    client.sendText('minha senha'); client.sendClick(0, { x: .5, y: .5 }); client.sendCtl({ t: 'combo', vks: [0x0D] })
+    await until('comandos cifrados', () => pc.st.service.st.lines.includes('key 13 0'))
+    result.adminTyped = pc.st.service.st.typed === 'minha senha' && inputs.length === 0 && picture[0] === 1280
+    result.secretKept = !JSON.stringify(pc.st.log).includes('senha') && !client.clips.some((x) => x.text.includes('senha'))
+    // O servico trocado por outro (chave diferente) nao recebe nada.
+    client.closeAdmin()
+    const pins = localStorage.getItem('visor.remoteAdmin')
+    localStorage.setItem('visor.remoteAdmin', pins.replace(/04[0-9a-f]{8}/, '04deadbeef'))
+    await client.openAdmin()
+    result.adminPinned = !client.admin && client.adminNote === 'O PC mudou. Ative de novo'
+    localStorage.setItem('visor.remoteAdmin', pins)
+    pc.st.service.setSecure(false)
+    pc.st.emit({ t: 'state', state: 'ok' })
+    await until('voltar ao normal', () => client.pcState === 'ok' && !client.secureView)
+    offSecure()
 
     // Gestos: tres dedos para o lado seguram o Alt e andam um Tab por passo; ao soltar, o Alt sai.
     const pad = Object.assign(document.createElement('div'), { style: 'position:fixed;inset:0' })

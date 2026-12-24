@@ -83,6 +83,8 @@ contextBridge.exposeInMainWorld('visor', {
     input: (m) => ipcRenderer.send('remote:input', m),
     // Janelas, programas, arquivos, som e energia (pc.cjs, files.cjs): { value } ou { error: 'texto curto' }.
     pc: (name, args) => ipcRenderer.invoke('remote:pc', name, args),
+    adminSend: (data) => ipcRenderer.send('remote:admin-send', data),
+    onAdminData: (callback) => subscribe('remote:admin-data', callback),
     macs: () => ipcRenderer.invoke('remote:macs'),
     edit: (on) => ipcRenderer.send('remote:edit', !!on),
     privacy: (on) => ipcRenderer.send('remote:privacy', !!on),
