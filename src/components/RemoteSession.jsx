@@ -1,17 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardCopy, ClipboardPaste, Command, Hand, Keyboard, Loader2, Lock, Maximize,
-  Monitor, MousePointer2, Pause, Signal, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X, ZoomOut,
+  AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, FolderOpen, Hand, Keyboard, KeyboardOff, LayoutGrid, Loader2, Lock, Monitor, MousePointer2, ShieldAlert, Signal, X,
+  ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { desktop } from '../lib/env.js'
 import { VK, charToVk, codeToVk } from '../lib/remote/keys.js'
+import { bindGestures } from '../lib/remote/gestures.js'
 import { renderLowLatency } from '../lib/remote/render.js'
-import { QUALITIES, estimateMBh } from '../lib/remote/shared.js'
-import { Switch, fmtGB } from './remoteUi.jsx'
-import { Segmented } from './ui.jsx'
+import { buzz, canShare, pickFiles, readClipboard, rotate, saveImage, shareFile, showKeyboard, writeClipboard } from '../lib/remote/device.js'
+import { pref, setPref, usePref } from '../lib/remote/prefs.js'
+import { AppsPanel, ClipPanel, GesturesPanel, HomePanel, KeysPanel, PANELS, PerfPanel, PowerPanel, QualityPanel, ScreensPanel, SettingsPanel, WindowsPanel } from './RemotePanels.jsx'
+import { FilesPanel, TransfersPanel, transferSum, useTransfers } from './RemoteFiles.jsx'
+import { Sheet } from './remoteUi.jsx'
 
-// Sessao do controle remoto em tela cheia: touchpad ou toque direto, pinca para zoom, teclado, atalhos, midia e area de
-// transferencia. Numa queda a ultima imagem fica na tela ate reconectar.
+// Sessao do controle remoto em tela cheia. Retrato: imagem no alto e o resto da tela livre para o dedo. Paisagem: imagem
+// inteira e a barra na lateral, fora dela. Numa queda a ultima imagem fica na tela ate reconectar.
 const fmtMB = (b) => (b >= 1e9 ? (b / 1e9).toFixed(2).replace('.', ',') + ' GB' : (b / 1e6).toFixed(b >= 1e8 ? 0 : 1).replace('.', ',') + ' MB')
 const fmtMbps = (m) => (m >= 10 ? Math.round(m) : m.toFixed(1).replace('.', ',')) + ' Mb/s'
 
@@ -33,59 +36,71 @@ const CURSORS = {
 CURSORS.wait = CURSORS.progress = CURSORS.arrow
 const CSS_CURSOR = { arrow: 'default', text: 'text', hand: 'pointer', wait: 'wait', progress: 'progress', cross: 'crosshair', ew: 'ew-resize', ns: 'ns-resize', nwse: 'nwse-resize', nesw: 'nesw-resize', move: 'move', no: 'not-allowed', none: 'none' }
 
-const TAP_MS = 230, SLOP = 9, LONG_MS = 520
+const VIEWS = {
+  home: HomePanel, windows: WindowsPanel, files: FilesPanel, transfers: TransfersPanel, apps: AppsPanel, keys: KeysPanel, clip: ClipPanel, perf: PerfPanel, power: PowerPanel,
+  settings: SettingsPanel, quality: QualityPanel, screens: ScreensPanel, gestures: GesturesPanel,
+}
+const UP = { apps: 'home', keys: 'home', clip: 'home', perf: 'home', power: 'home', settings: 'home', quality: 'settings', screens: 'settings', gestures: 'settings', transfers: 'files' }
+const TALL = new Set(['files', 'transfers', 'apps', 'windows']) // abrem a folha inteira
+// Sem isto o WebView do Android mostra um botao de play cinza ate o primeiro quadro.
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+const KEYS_H = 104        // altura das duas fileiras de teclas (em paisagem viram uma)
+const KEYS_WIDE_H = 55
+const MAX_ZOOM = 6
+const TAP_FOCUS_MS = 1600 // campo focado ate este tempo depois de um toque: foi o toque que o abriu
 let popBack = 0
-const SHORTCUTS = [
-  ['Esc', [VK.ESC]], ['Tab', [VK.TAB]], ['Alt Tab', [VK.ALT, VK.TAB]], ['Win', [VK.WIN]],
-  ['Área de trabalho', [VK.WIN, VK.D]], ['Explorador', [VK.WIN, VK.E]], ['Gerenciador', [VK.CTRL, VK.SHIFT, VK.ESC]], ['Fechar', [VK.ALT, VK.F4]],
-  ['Copiar', [VK.CTRL, VK.C]], ['Colar', [VK.CTRL, VK.V]], ['Recortar', [VK.CTRL, VK.X]], ['Desfazer', [VK.CTRL, VK.Z]],
-  ['Tudo', [VK.CTRL, VK.A]], ['Salvar', [VK.CTRL, VK.S]], ['Print', [VK.WIN, VK.SHIFT, VK.S]], ['F5', [VK.F5]],
-  ['F11', [VK.F11]], ['Nova aba', [VK.CTRL, VK.T]], ['Del', [VK.DEL]], ['Enter', [VK.ENTER]],
-]
-const MODS = [['Ctrl', VK.CTRL], ['Alt', VK.ALT], ['Shift', VK.SHIFT], ['Win', VK.WIN]]
+
+const stamp = () => { const d = new Date(), two = (v) => String(v).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}` }
+
+function useMedia(query) {
+  const [on, setOn] = useState(() => matchMedia(query).matches)
+  useEffect(() => { const m = matchMedia(query), fn = () => setOn(m.matches); fn(); m.addEventListener('change', fn); return () => m.removeEventListener('change', fn) }, [query])
+  return on
+}
 
 export default function RemoteSession({ client, c }) {
-  const stage = useRef(null)
-  const view = useRef(null)
-  const video = useRef(null)
-  const canvas = useRef(null)
-  const curEl = useRef(null)
-  const curPath = useRef(null)
+  const stage = useRef(null), view = useRef(null), video = useRef(null), canvas = useRef(null)
+  const curEl = useRef(null), curPath = useRef(null), hud = useRef(null), map = useRef(null)
   const dims = useRef(null) // tamanho do quadro quando desenhado no canvas
-  const pc = useRef({ x: 0.5, y: 0.5, k: 'arrow', local: 0, known: false }) // cursor previsto (normalizado); known = o PC ja disse onde ele esta
+  const cursor = useRef({ x: 0.5, y: 0.5, k: 'arrow', local: 0, known: false }) // previsto (0..1); known = o PC ja disse onde ele esta
   const kbd = useRef(null)
   const tf = useRef({ s: 1, x: 0, y: 0 })
-  const fineDevice = desktop || matchMedia('(pointer: fine)').matches
-  const [mode, setMode] = useState(() => fineDevice ? 'mouse' : (localStorage.getItem('visor.remoteMode') === 'touch' ? 'touch' : 'pad'))
-  const [sheet, setSheet] = useState(null) // keys | media | more | clip
+  const fine = desktop || matchMedia('(pointer: fine)').matches
+  const wide = useMedia('(min-aspect-ratio: 11/10)')
+  const [touchMode, setTouchMode] = usePref('remoteMode')
+  const mode = fine ? 'mouse' : touchMode === 'touch' ? 'touch' : 'pad'
+  const [buttons] = usePref('remoteButtons')
+  const [panel, setPanel] = useState(() => (client.videoHidden ? 'files' : null))
   const [typing, setTyping] = useState(false)
-  const [mods, setMods] = useState([])
+  const [mods, setMods] = useState({}) // vk -> 1 (vale para a proxima tecla) | 2 (travada)
   const [zoomed, setZoomed] = useState(false)
   const [chrome, setChrome] = useState(true)
   const [kb, setKb] = useState(0)
-  const [clipText, setClipText] = useState('')
-  const fine = mode === 'mouse'
-  const live = c.state === 'live' && c.stream
+  const [turned, setTurned] = useState(false)
+  const [toast, setToast] = useState(null)
   const [shown, setShown] = useState(false) // chegou o primeiro quadro
-
-  useEffect(() => { if (video.current && c.stream && video.current.srcObject !== c.stream) video.current.srcObject = c.stream }, [c.stream])
-  // Video no canvas de baixa latencia; o <video> fica so para o som (ou como reserva sem MediaStreamTrackProcessor).
   const [onCanvas, setOnCanvas] = useState(false)
+  const live = !!(c.state === 'live' && c.stream)
+  const desk = !!c.caps?.includes('desk')
+
+  const say = useCallback((text, action = null) => setToast({ text, action, id: Math.random() }), [])
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.action ? 5500 : 2200); return () => clearTimeout(t) }, [toast])
+
+  // ---- imagem: canvas de baixa latencia; o <video> fica so para o som (ou como reserva sem MediaStreamTrackProcessor)
+  useEffect(() => { if (video.current && c.stream && video.current.srcObject !== c.stream) video.current.srcObject = c.stream }, [c.stream])
   useEffect(() => {
     if (!c.stream || !canvas.current) return
     let got = false
     const stop = renderLowLatency(c.stream, canvas.current, (w, h) => { got = true; dims.current = { w, h }; setShown(true); apply(tf.current) })
     setOnCanvas(!!stop)
     // Conectado e nada no canvas (WebView sem suporte de verdade): volta para o <video>.
-    const fallback = stop && setTimeout(() => { if (!got) { stop(); setOnCanvas(false) } }, 6000)
+    const fallback = stop && setTimeout(() => { if (!got && !client.videoHidden) { stop(); setOnCanvas(false) } }, 6000)
     return () => { clearTimeout(fallback); stop?.() }
   }, [c.stream]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!fineDevice) localStorage.setItem('visor.remoteMode', mode) }, [mode, fineDevice])
   // Som ligado depois do inicio: o navegador pode ter pausado o <video> ao tirar o mudo.
   useEffect(() => { if (c.info?.audio) video.current?.play().catch(() => {}) }, [c.info?.audio, c.stream])
-  useEffect(() => { if (c.clip) setClipText(c.clip.text) }, [c.clip])
 
-  // Tela cheia, tela sempre acesa e teclado virtual (visualViewport) enquanto a sessao esta aberta.
+  // ---- tela cheia, tela sempre acesa e teclado virtual (visualViewport) enquanto a sessao esta aberta
   useEffect(() => {
     document.body.classList.add('rc-open')
     let lock = null, open = true
@@ -97,14 +112,19 @@ export default function RemoteSession({ client, c }) {
     if (app) app.immersive(true)
     else if (!desktop && matchMedia('(pointer: coarse)').matches) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {})
     const vv = window.visualViewport
-    let was = 0
+    let was = 0, tallest = innerHeight
     const onVv = () => {
       const next = vv ? Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) : 0
-      // Teclado fechado pelo sistema (voltar do Android) sem tirar o foco.
-      if (was > 80 && next < 20) { kbd.current?.blur(); app?.immersive(true) }
-      was = next
+      // Teclado fechado pelo sistema (voltar do Android) sem tirar o foco. Conforme o navegador, ele cobre a pagina
+      // (visualViewport menor) ou a encolhe (innerHeight menor).
+      if (innerHeight > tallest || Math.abs(innerWidth - onVv.width) > 40) tallest = innerHeight
+      onVv.width = innerWidth
+      const open = Math.max(next, tallest - innerHeight)
+      if (was > 80 && open < 20 && document.activeElement === kbd.current) { kbd.current.blur(); app?.immersive(true) }
+      was = open
       setKb(next)
     }
+    onVv.width = innerWidth
     // O sistema solta o Wake Lock e mostra as barras quando a pagina some.
     const onVisible = () => { if (document.visibilityState === 'visible') { awake(); app?.immersive(true) } }
     document.addEventListener('visibilitychange', onVisible)
@@ -117,30 +137,34 @@ export default function RemoteSession({ client, c }) {
       lock?.release().catch(() => {})
       app?.keepAwake(false)
       app?.immersive(false)
+      app?.landscape?.(false)
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
       vv?.removeEventListener('resize', onVv)
       vv?.removeEventListener('scroll', onVv)
     }
   }, [])
 
-  // Voltar (botao do Android, gesto ou navegador): fecha o painel aberto ou encerra a sessao, sem sair da pagina.
-  const sheetRef = useRef(null)
-  sheetRef.current = sheet
+  // ---- voltar (botao do Android, gesto ou navegador): um passo por vez, sem sair da pagina
+  const panelBack = useRef(null) // o painel de arquivos trata o voltar dentro das pastas
+  const stepBack = useRef(null)
+  const leaving = useRef(-Infinity)
+  stepBack.current = () => {
+    if (document.activeElement === kbd.current) { kbd.current.blur(); return true }
+    if (panel && panelBack.current?.()) return true
+    if (panel) { setPanel(UP[panel] && panel !== 'transfers' ? UP[panel] : null); return true }
+    // Sair sem querer derrubaria a sessao e os arquivos no meio do caminho.
+    if (performance.now() - leaving.current < 2500) return false
+    leaving.current = performance.now()
+    say('Volte de novo para sair')
+    return true
+  }
   useEffect(() => {
     // StrictMode (dev) desmonta e remonta: o "voltar" da limpeza espera um tique e e cancelado se remontar.
     if (popBack) { clearTimeout(popBack); popBack = 0 } else history.pushState({ rc: true }, '')
-    const onPop = () => {
-      if (sheetRef.current || document.activeElement === kbd.current) {
-        setSheet(null); kbd.current?.blur(); history.pushState({ rc: true }, ''); return
-      }
-      client.disconnect()
-    }
+    const onPop = () => { if (stepBack.current()) history.pushState({ rc: true }, ''); else client.disconnect() }
     addEventListener('popstate', onPop)
     // App Android: o botao voltar chama isto (MainActivity.java) antes de mexer no historico.
-    window.__visorBack = () => {
-      if (sheetRef.current || document.activeElement === kbd.current) { setSheet(null); kbd.current?.blur() } else client.disconnect()
-      return true
-    }
+    window.__visorBack = () => { if (!stepBack.current()) client.disconnect(); return true }
     return () => {
       removeEventListener('popstate', onPop)
       delete window.__visorBack
@@ -149,84 +173,152 @@ export default function RemoteSession({ client, c }) {
   }, [client])
 
   // ---- geometria: ponto na tela do aparelho -> coordenada normalizada no PC
+  const layout = useRef({})
+  layout.current = { kb, typing, wide, buttons: buttons && !fine }
   const geo = () => {
     const el = stage.current, v = video.current
     const W = el.clientWidth, H = el.clientHeight
     const vw = dims.current?.w || v?.videoWidth || 16, vh = dims.current?.h || v?.videoHeight || 9
-    const f = Math.min(W / vw, H / vh)
-    return { W, H, dw: vw * f, dh: vh * f, ox: (W - vw * f) / 2, oy: (H - vh * f) / 2 }
+    const f = Math.min(W / vw, H / vh), dw = vw * f, dh = vh * f
+    // Em retrato a imagem encosta no alto: embaixo ficam o espaco do dedo, o teclado e os paineis.
+    const top = (hud.current?.offsetTop ?? 0) + (hud.current?.offsetHeight ?? 0) + 8
+    const oy = W < H && !fine ? Math.max(0, Math.min((H - dh) / 2, top)) : (H - dh) / 2
+    return { W, H, dw, dh, ox: (W - dw) / 2, oy }
   }
   const toNorm = (clientX, clientY) => {
     const r = stage.current.getBoundingClientRect(), g = geo(), t = tf.current
     const cx = (clientX - r.left - t.x) / t.s, cy = (clientY - r.top - t.y) / t.s
     return { x: Math.max(0, Math.min(1, (cx - g.ox) / g.dw)), y: Math.max(0, Math.min(1, (cy - g.oy) / g.dh)), inside: cx >= g.ox && cx <= g.ox + g.dw && cy >= g.oy && cy <= g.oy + g.dh }
   }
-  // Altura livre: com o teclado aberto, a parte de baixo (teclado, teclas e barra) nao conta.
-  const freeH = (H) => (kbRef.current > 80 ? Math.max(120, H - kbRef.current - 112) : H)
+  // Altura livre: teclado e fileiras de teclas nao contam.
+  const freeH = (H) => { const l = layout.current; return l.typing ? Math.max(80, H - l.kb - (l.wide ? KEYS_WIDE_H : KEYS_H)) : H }
   const apply = (next) => {
     if (!stage.current) return
-    const g = geo()
-    const s = Math.max(1, Math.min(5, next.s))
-    const x = Math.min(0, Math.max(g.W - g.W * s, next.x)), y = Math.min(0, Math.max(freeH(g.H) - g.H * s, next.y))
+    const g = geo(), H = freeH(g.H)
+    const s = Math.max(1, Math.min(MAX_ZOOM, next.s))
+    // A imagem nao sai da vista: maior que o espaco, cobre ate as bordas; menor, fica inteira dentro dele.
+    const hold = (v, size, off, room) => { const a = room - (off + size) * s, b = -off * s; return Math.max(Math.min(a, b), Math.min(Math.max(a, b), v)) }
+    let x = hold(next.x, g.dw, g.ox, g.W), y = hold(next.y, g.dh, g.oy, H)
+    // Retrato: enquanto couber na altura, a imagem com zoom continua encostada no alto.
+    if (g.W < g.H && !fine && g.oy + g.dh * s <= H) y = g.oy - g.oy * s
+    if (s <= 1.001) { x = 0; y = g.oy + g.dh > H ? Math.max(-g.oy, H - g.oy - g.dh) : 0 }
     tf.current = { s, x, y }
-    if (view.current) view.current.style.transform = `translate(${x}px,${y}px) scale(${s})`
+    if (view.current) {
+      view.current.style.transform = `translate(${x}px,${y}px) scale(${s})`
+      stage.current.style.setProperty('--oy', g.oy + 'px')
+      stage.current.style.setProperty('--below', g.oy + g.dh + 'px')
+    }
     placeCursor()
+    drawMap()
     const z = s > 1.02
     setZoomed((p) => (p === z ? p : z))
   }
-  const kbRef = useRef(0)
-  kbRef.current = kb
-  // Girar o aparelho, redimensionar ou abrir o teclado: reencaixa a vista e o cursor.
-  useEffect(() => { apply(tf.current); placeCursor(true) }, [kb]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Zoom animado (botao, teclado): interrompido por qualquer gesto.
+  const glide = useRef(0)
+  const before = useRef(null) // vista antes do zoom do teclado
+  const zoomTo = (target) => {
+    cancelAnimationFrame(glide.current)
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return apply(target())
+    const step = () => {
+      const to = target(), t = tf.current, k = 0.24
+      const next = { s: t.s + (to.s - t.s) * k, x: t.x + (to.x - t.x) * k, y: t.y + (to.y - t.y) * k }
+      if (Math.abs(to.s - t.s) < 0.01 && Math.hypot(to.x - t.x, to.y - t.y) < 1) return apply(to)
+      const before = tf.current
+      apply(next)
+      // Chegou ao limite da imagem: nao ha mais para onde ir.
+      if (Math.abs(tf.current.s - before.s) < 0.001 && Math.hypot(tf.current.x - before.x, tf.current.y - before.y) < 0.3) return
+      glide.current = requestAnimationFrame(step)
+    }
+    glide.current = requestAnimationFrame(step)
+  }
+  const centered = (nx, ny, s) => () => { const g = geo(); return { s, x: g.W / 2 - (g.ox + nx * g.dw) * s, y: freeH(g.H) / 2 - (g.oy + ny * g.dh) * s } }
+  // Escrevendo: em retrato, o dobro; em paisagem, a imagem na largura inteira do aparelho.
+  const typingView = () => {
+    const g = geo(), at = client.edit ?? cursor.current
+    return centered(at.x, at.y, layout.current.wide ? Math.max(1.3, g.W / g.dw) : 2)()
+  }
+  const resetZoom = () => zoomTo(() => ({ s: 1, x: 0, y: 0 }))
+
+  // Girar, redimensionar, abrir o teclado: reencaixa a vista e o cursor.
+  useEffect(() => { apply(tf.current); placeCursor(true) }, [kb, typing, wide]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const ro = new ResizeObserver(() => apply(tf.current))
+    // O teclado encolheu a pagina depois do zoom: enquadra o campo de novo no espaco que sobrou.
+    const ro = new ResizeObserver(() => { apply(tf.current); if (before.current && layout.current.typing) zoomTo(typingView) })
     ro.observe(stage.current)
-    return () => ro.disconnect()
+    return () => { ro.disconnect(); cancelAnimationFrame(glide.current) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  const resetZoom = () => apply({ s: 1, x: 0, y: 0 })
+
+  // ---- mapa: com zoom, a tela inteira em miniatura e o pedaco visivel; arrastar nele move a vista
+  const drawMap = () => {
+    const el = map.current
+    if (!el || tf.current.s <= 1.02) return
+    const g = geo(), t = tf.current, H = freeH(g.H)
+    const w = g.W / (g.dw * t.s), h = H / (g.dh * t.s)
+    const x = (-t.x - g.ox * t.s) / (g.dw * t.s), y = (-t.y - g.oy * t.s) / (g.dh * t.s)
+    const l = Math.max(0, x), u = Math.max(0, y)
+    Object.assign(el.querySelector('i').style, { left: l * 100 + '%', top: u * 100 + '%', width: (Math.min(1, x + w) - l) * 100 + '%', height: (Math.min(1, y + h) - u) * 100 + '%' })
+  }
+  useEffect(() => {
+    if (!zoomed || !map.current) return
+    const small = map.current.querySelector('canvas'), ctx = small.getContext('2d', { alpha: false })
+    const d = dims.current ?? { w: 16, h: 9 }
+    small.width = 192; small.height = Math.round(192 * d.h / d.w)
+    const paint = () => { try { ctx.drawImage(onCanvas ? canvas.current : video.current, 0, 0, small.width, small.height) } catch { /* sem imagem ainda */ } }
+    paint(); drawMap()
+    const t = setInterval(paint, 400)
+    return () => clearInterval(t)
+  }, [zoomed, onCanvas]) // eslint-disable-line react-hooks/exhaustive-deps
+  const onMap = (e) => {
+    if (e.type === 'pointerdown') e.currentTarget.setPointerCapture(e.pointerId)
+    else if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+    cancelAnimationFrame(glide.current)
+    const r = map.current.getBoundingClientRect()
+    apply(centered((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, tf.current.s)())
+  }
 
   // ---- cursor: desenhado aqui com a posicao prevista (o que o dedo mandou) e corrigido pelo PC quando o dedo para.
   // Com zoom, a vista acompanha o cursor (margem de 18%).
   const infoRef = useRef(c.info)
   infoRef.current = c.info
   const overlay = () => infoRef.current?.cursor === 'overlay'
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  const reveal = (nx, ny) => {
+    const g = geo(), t = tf.current, H = freeH(g.H)
+    if (t.s <= 1.02 && H >= g.oy + g.dh) return
+    const px = t.x + t.s * (g.ox + nx * g.dw), py = t.y + t.s * (g.oy + ny * g.dh), mx = g.W * 0.18, my = H * 0.18
+    let { x, y } = t
+    if (px < mx) x += mx - px; else if (px > g.W - mx) x -= px - (g.W - mx)
+    if (py < my) y += my - py; else if (py > H - my) y -= py - (H - my)
+    if (x !== t.x || y !== t.y) apply({ s: t.s, x, y })
+  }
   const placeCursor = (follow = false) => {
-    const el = curEl.current, p = pc.current
+    const el = curEl.current, p = cursor.current
     if (!el || !stage.current) return
     const show = overlay() && modeRef.current !== 'mouse' && p.k !== 'none' && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1
     if (!show) { el.style.opacity = '0'; return }
-    const g = geo()
-    let t = tf.current
-    const H = freeH(g.H)
-    if (follow && (t.s > 1.02 || H < g.H)) {
-      const px = t.x + t.s * (g.ox + p.x * g.dw), py = t.y + t.s * (g.oy + p.y * g.dh)
-      const mx = g.W * 0.18, my = H * 0.18
-      let { x, y } = t
-      if (px < mx) x += mx - px; else if (px > g.W - mx) x -= px - (g.W - mx)
-      if (py < my) y += my - py; else if (py > H - my) y -= py - (H - my)
-      if (x !== t.x || y !== t.y) { apply({ s: t.s, x, y }); t = tf.current }
-    }
+    if (follow && modeRef.current === 'pad') reveal(p.x, p.y)
+    const g = geo(), t = tf.current
     const [d, hx, hy] = CURSORS[p.k] ?? CURSORS.arrow
     if (curPath.current.getAttribute('d') !== d) curPath.current.setAttribute('d', d)
     const sx = t.x + t.s * (g.ox + p.x * g.dw) - hx, sy = t.y + t.s * (g.oy + p.y * g.dh) - hy
     el.style.opacity = '1'
     el.style.transform = `translate3d(${sx}px,${sy}px,0)`
   }
-  const modeRef = useRef(mode)
-  modeRef.current = mode
   useEffect(() => client.onCursor((cur) => {
-    const p = pc.current
+    const p = cursor.current
     p.k = cur.k ?? p.k
     p.known = true
     // Enquanto o dedo move, a previsao manda (a posicao do PC chega atrasada e puxaria o cursor para tras).
-    if (performance.now() - p.local > 160) { p.x = cur.x; p.y = cur.y }
+    const own = performance.now() - p.local <= 160
+    if (!own) { p.x = cur.x; p.y = cur.y }
     if (modeRef.current === 'mouse' && overlay() && stage.current) stage.current.style.cursor = CSS_CURSOR[p.k] ?? 'default'
-    placeCursor(true)
+    placeCursor(own)
   }), [client, c.info?.cursor]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (stage.current) stage.current.style.cursor = mode === 'mouse' && overlay() ? (CSS_CURSOR[pc.current.k] ?? 'default') : ''; placeCursor() }, [mode, c.info?.cursor]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (stage.current) stage.current.style.cursor = mode === 'mouse' && overlay() ? (CSS_CURSOR[cursor.current.k] ?? 'default') : ''; placeCursor() }, [mode, c.info?.cursor]) // eslint-disable-line react-hooks/exhaustive-deps
   // Move o cursor previsto e devolve a posicao normalizada para mandar ao PC.
   const predict = (x, y) => {
-    const p = pc.current
+    const p = cursor.current
     p.x = Math.max(0, Math.min(1, x)); p.y = Math.max(0, Math.min(1, y)); p.local = performance.now()
     placeCursor(true)
     return { x: p.x, y: p.y }
@@ -240,249 +332,98 @@ export default function RemoteSession({ client, c }) {
 
   // ---- envio
   const ctl = (m) => client.sendCtl(m)
-  const move = (m) => client.sendMove(m)
-  const combo = (vks) => { ctl({ t: 'combo', vks }); navigator.vibrate?.(8) }
-  const key = (vk) => combo([vk])
+  const combo = (vks) => { ctl({ t: 'combo', vks }); buzz() }
+  const tap = (vk) => { ctl({ t: 'key', vk, d: 1 }); ctl({ t: 'key', vk, d: 0 }) }
+  const key = (vk) => { tap(vk); spent() }
 
-  // Modificadores fixos (barra de teclas): ficam apertados ate tocar de novo.
-  const modsRef = useRef([])
-  modsRef.current = mods
+  // Modificadores: um toque vale para a proxima tecla ou clique; dois toques travam.
+  const modsRef = useRef({})
+  const putMods = (next) => { modsRef.current = next; setMods(next) }
   const toggleMod = (vk) => {
-    const on = !mods.includes(vk)
-    ctl({ t: 'key', vk, d: on ? 1 : 0 })
-    setMods(on ? [...mods, vk] : mods.filter((x) => x !== vk))
+    const now = modsRef.current[vk]
+    buzz()
+    if (!now) { ctl({ t: 'key', vk, d: 1 }); return putMods({ ...modsRef.current, [vk]: 1 }) }
+    if (now === 1) return putMods({ ...modsRef.current, [vk]: 2 })
+    ctl({ t: 'key', vk, d: 0 })
+    const { [vk]: _, ...rest } = modsRef.current
+    putMods(rest)
   }
-  // A barra some com o teclado: nada pode continuar apertado sem um botao na tela para soltar.
+  const spent = (all = false) => {
+    const off = Object.entries(modsRef.current).filter(([, v]) => all || v === 1).map(([vk]) => Number(vk))
+    if (!off.length) return
+    for (const vk of off) client.sendCtl({ t: 'key', vk, d: 0 })
+    putMods(Object.fromEntries(Object.entries(modsRef.current).filter(([vk]) => !off.includes(Number(vk)))))
+  }
+  // As teclas somem com o teclado: nada pode continuar apertado sem um botao na tela para soltar.
+  useEffect(() => { if (!typing) spent(true) }, [typing]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { for (const vk of Object.keys(modsRef.current)) client.sendCtl({ t: 'key', vk: Number(vk), d: 0 }) }, [client])
+
+  // ---- teclado virtual do celular: textarea escondida; compara o texto (funciona com IME/autocorretor)
+  const SENT = '\u200b'
+  const last = useRef(SENT)
+  const composing = useRef(false)
+  const auto = useRef(false)      // aberto sozinho: fecha sozinho quando o campo perde o foco
+  const tapAt = useRef(-Infinity)
+  const onType = () => {
+    const el = kbd.current
+    // Por caractere (nao por unidade UTF-16): apagar um emoji e um Backspace so.
+    const cur = Array.from(el.value), prev = Array.from(last.current)
+    let i = 0
+    while (i < prev.length && i < cur.length && prev[i] === cur[i]) i++
+    const removed = prev.length - i, added = cur.slice(i).join('')
+    for (let k = 0; k < removed; k++) tap(VK.BACK)
+    // Ctrl, Alt ou Win apertados: letras viram teclas (Ctrl + C), ja que texto Unicode nao dispara atalhos.
+    const shortcut = Object.keys(modsRef.current).some((vk) => Number(vk) !== VK.SHIFT)
+    added.split('\n').forEach((part, idx) => {
+      if (idx > 0) tap(VK.ENTER)
+      const clean = part.replaceAll(SENT, '')
+      if (!clean) return
+      if (!shortcut) return client.sendText(clean)
+      for (const ch of clean) { const vk = charToVk(ch); if (vk) tap(vk); else client.sendText(ch) }
+    })
+    if (removed || added) spent()
+    last.current = el.value
+    if (!composing.current && (cur.length > 120 || cur.includes('\n') || cur[0] !== SENT)) { el.value = SENT; last.current = SENT }
+  }
+  const openKeyboard = (byItself = false) => {
+    const el = kbd.current
+    if (!el || document.activeElement === el) return
+    el.value = SENT; last.current = SENT
+    el.focus({ preventScroll: true })
+    auto.current = byItself
+    if (byItself) showKeyboard()
+    setTyping(true)
+    setPanel(null)
+    // Texto do PC num celular e pequeno demais para escrever: aproxima do campo e volta ao fechar.
+    const at = client.edit ?? (overlay() && cursor.current.known ? cursor.current : null)
+    if (at && tf.current.s < 1.5) { before.current = { ...tf.current }; layout.current.typing = true; zoomTo(typingView) }
+  }
+  const closeKeyboard = () => kbd.current?.blur()
+  const onKbdBlur = () => {
+    setTyping(false)
+    auto.current = false
+    if (before.current) { const back = before.current; before.current = null; layout.current.typing = false; zoomTo(() => back) }
+  }
+
+  // ---- gestos
+  const act = useRef(null)
+  act.current = {
+    onChrome: () => setChrome((v) => !v),
+    spent,
+    onTap: (b) => {
+      if (b !== 0 || !pref('remoteAutoKeys')) return
+      tapAt.current = performance.now()
+      // O campo ja tinha o foco (o PC nao avisa de novo): o cursor de texto diz que o toque foi nele.
+      if (client.edit && cursor.current.k === 'text' && !typing) openKeyboard(true)
+    },
+  }
   useEffect(() => {
-    if (typing || !modsRef.current.length) return
-    for (const vk of modsRef.current) ctl({ t: 'key', vk, d: 0 })
-    setMods([])
-  }, [typing]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { for (const vk of modsRef.current) client.sendCtl({ t: 'key', vk, d: 0 }) }, [client])
-
-  // ---- gestos de toque (touchpad / toque direto) e mouse (computador)
-  useEffect(() => {
-    const el = stage.current
-    if (!el) return
-    const pts = new Map()
-    let g = null // gesto atual
-    let lastTap = 0, lastTapPos = null
-    const acc = { x: 0, y: 0, w: 0, h: 0 }
-    let raf = 0, pendingPos = null, glide = 0
-    const flush = () => {
-      raf = 0
-      if (acc.x || acc.y) {
-        if (overlay()) {
-          // Posicao absoluta a partir do cursor previsto: o cursor desenhado aqui ja esta onde o PC vai ficar.
-          const sp = screenPx(), p = pc.current
-          const n = predict(p.x + acc.x / sp.w, p.y + acc.y / sp.h)
-          acc.x = 0; acc.y = 0
-          move({ t: 'pos', x: n.x, y: n.y })
-        } else { const dx = Math.trunc(acc.x), dy = Math.trunc(acc.y); if (dx || dy) { move({ t: 'rel', dx, dy }); acc.x -= dx; acc.y -= dy } }
-      }
-      const dy = Math.trunc(acc.w), dx = Math.trunc(acc.h)
-      if (dy || dx) { ctl({ t: 'wheel', dy, dx }); acc.w -= dy; acc.h -= dx }
-      if (pendingPos) { if (modeRef.current === 'touch') predict(pendingPos.x, pendingPos.y); move({ t: 'pos', x: pendingPos.x, y: pendingPos.y }); pendingPos = null }
-    }
-    const schedule = () => { if (!raf) raf = requestAnimationFrame(flush) }
-    // Onde o cursor esta agora, pelo canal confiavel: a ultima posicao do canal rapido pode se perder ou chegar depois.
-    const settle = () => { flush(); if (mode === 'touch' || (overlay() && pc.current.known)) client.sendPos(pc.current.x, pc.current.y) }
-    const press = (d) => { settle(); ctl({ t: 'btn', b: 0, d }) }
-    const click = (b, at) => {
-      flush()
-      if (at) predict(at.x, at.y)
-      const { x, y, known } = pc.current
-      client.sendClick(b, at ? { x: at.x, y: at.y } : overlay() && known ? { x, y } : null)
-    }
-    // Rolagem com inercia: continua e desacelera quando os dedos saem em movimento.
-    const coast = (vx, vy) => {
-      let last = performance.now()
-      const step = (now) => {
-        const dt = Math.min(40, now - last), k = Math.exp(-dt / 260)
-        last = now
-        acc.h += vx * dt; acc.w += vy * dt; flush()
-        vx *= k; vy *= k
-        glide = Math.hypot(vx, vy) > 0.05 ? requestAnimationFrame(step) : 0
-      }
-      glide = requestAnimationFrame(step)
-    }
-    // Mouse: o navegador so avisa o primeiro botao com pointerdown; os outros vem no `buttons` dos eventos seguintes.
-    const held = new Set()
-    const BITS = [[1, 0], [2, 1], [4, 2], [8, 3], [16, 4]]
-    const syncButtons = (e, mask = e.buttons) => {
-      const changed = BITS.filter(([bit, b]) => !!(mask & bit) !== held.has(b))
-      if (!changed.length) return
-      const n = toNorm(e.clientX, e.clientY)
-      pendingPos = null
-      client.sendPos(n.x, n.y)
-      for (const [bit, b] of changed) {
-        if (mask & bit) held.add(b); else held.delete(b)
-        ctl({ t: 'btn', b, d: mask & bit ? 1 : 0 })
-      }
-    }
-    const sensitivity = () => Number(localStorage.getItem('visor.remoteSpeed') || 1.6)
-    const center = () => { let x = 0, y = 0; for (const p of pts.values()) { x += p.x; y += p.y } return { x: x / pts.size, y: y / pts.size } }
-    const spread = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y) }
-
-    const down = (e) => {
-      if (e.pointerType === 'mouse') {
-        if (!live) return
-        e.preventDefault()
-        el.focus({ preventScroll: true })
-        el.setPointerCapture(e.pointerId)
-        syncButtons(e)
-        return
-      }
-      if (!live) return
-      cancelAnimationFrame(glide)
-      el.setPointerCapture(e.pointerId)
-      pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY })
-      const now = performance.now()
-      if (pts.size === 1) {
-        const armed = mode === 'pad' && now - lastTap < 320 && lastTapPos && Math.hypot(e.clientX - lastTapPos.x, e.clientY - lastTapPos.y) < 40
-        g = { kind: 'one', t0: now, moved: false, armed, dragging: false, x: e.clientX, y: e.clientY, n: toNorm(e.clientX, e.clientY) }
-        clearTimeout(g.long)
-        g.long = setTimeout(() => {
-          if (!g || g.kind !== 'one' || g.moved || g.dragging) return
-          click(1, mode === 'touch' ? g.n : null)
-          navigator.vibrate?.(18)
-          g.kind = 'done'
-        }, LONG_MS)
-      } else if (pts.size === 2) {
-        if (g?.dragging) press(0)
-        clearTimeout(g?.long)
-        const ct = center()
-        g = { kind: 'two', t0: g?.t0 ?? now, decided: null, d0: spread(), c0: ct, c: ct, s0: tf.current.s, x0: tf.current.x, y0: tf.current.y, moved: false, vx: 0, vy: 0, at: now }
-      } else if (pts.size === 3) {
-        if (g?.dragging) press(0)
-        clearTimeout(g?.long)
-        g = { kind: 'three', t0: g?.t0 ?? now, c: center(), moved: false }
-      }
-    }
-
-    const moveEv = (e) => {
-      if (e.pointerType === 'mouse') {
-        if (!live) return
-        syncButtons(e)
-        const n = toNorm(e.clientX, e.clientY)
-        if (!n.inside && !el.hasPointerCapture(e.pointerId)) return
-        pendingPos = n; schedule()
-        return
-      }
-      const p = pts.get(e.pointerId)
-      if (!p || !g) return
-      const dx = e.clientX - p.x, dy = e.clientY - p.y
-      p.x = e.clientX; p.y = e.clientY
-      if (g.kind === 'one') {
-        if (!g.moved && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < SLOP) return
-        if (!g.moved) {
-          g.moved = true
-          clearTimeout(g.long)
-          if (mode === 'touch') { predict(g.n.x, g.n.y); client.sendPos(g.n.x, g.n.y); ctl({ t: 'btn', b: 0, d: 1 }); g.dragging = true }
-          else if (g.armed) { press(1); g.dragging = true; navigator.vibrate?.(10) }
-        }
-        if (mode === 'touch') { pendingPos = toNorm(e.clientX, e.clientY); schedule() }
-        else {
-          // Aceleracao: movimentos rapidos andam mais (como um touchpad).
-          const v = Math.hypot(dx, dy)
-          const k = sensitivity() * (1 + Math.min(2.5, v / 14)) / tf.current.s
-          acc.x += dx * k; acc.y += dy * k; schedule()
-        }
-      } else if (g.kind === 'two') {
-        if (pts.size < 2) return
-        const ct = center(), d = spread()
-        if (!g.decided) {
-          if (Math.abs(d - g.d0) > 26) g.decided = 'pinch'
-          else if (Math.hypot(ct.x - g.c0.x, ct.y - g.c0.y) > 10) g.decided = Math.abs(ct.x - g.c0.x) > Math.abs(ct.y - g.c0.y) * 1.5 ? 'side' : 'scroll'
-          else return
-          g.moved = true
-        }
-        if (g.decided === 'pinch') {
-          const r = stage.current.getBoundingClientRect()
-          const s = Math.max(1, Math.min(5, g.s0 * d / g.d0))
-          // ancora: o ponto sob o centro inicial dos dedos acompanha o centro atual
-          const ax = (g.c0.x - r.left - g.x0) / g.s0, ay = (g.c0.y - r.top - g.y0) / g.s0
-          apply({ s, x: ct.x - r.left - ax * s, y: ct.y - r.top - ay * s })
-        } else {
-          // O conteudo acompanha os dedos; o eixo fica o do comeco do gesto.
-          const side = g.decided === 'side'
-          const mx = side ? -(ct.x - g.c.x) * 3.2 : 0, my = side ? 0 : (ct.y - g.c.y) * 3.2
-          const now = performance.now(), dt = Math.max(1, now - g.at), k = Math.min(1, dt / 40)
-          g.vx += (mx / dt - g.vx) * k; g.vy += (my / dt - g.vy) * k; g.at = now
-          acc.h += mx; acc.w += my
-          schedule()
-        }
-        g.c = ct
-      } else if (g.kind === 'three') {
-        const ct = center()
-        if (!g.moved && Math.hypot(ct.x - g.c.x, ct.y - g.c.y) < SLOP) return
-        if (!g.moved) { g.moved = true; g.c = ct }
-        const t = tf.current
-        apply({ s: t.s, x: t.x + (ct.x - g.c.x), y: t.y + (ct.y - g.c.y) })
-        g.c = ct
-      }
-    }
-
-    const up = (e) => {
-      if (e.pointerType === 'mouse') {
-        if (!live) return
-        syncButtons(e)
-        return
-      }
-      if (!pts.delete(e.pointerId) || !g) return
-      const now = performance.now(), quick = now - g.t0 < TAP_MS
-      if (pts.size > 0) {
-        // Um dedo saiu de um gesto de dois: o gesto termina aqui, sem virar outro.
-        if (['scroll', 'side'].includes(g.decided) && !g.coasted && now - g.at < 60 && Math.hypot(g.vx, g.vy) > 0.6) { g.coasted = true; coast(g.vx, g.vy) }
-        return
-      }
-      clearTimeout(g.long)
-      flush()
-      if (g.kind === 'one') {
-        if (g.dragging) press(0)
-        else if (!g.moved && quick) {
-          click(0, mode === 'touch' ? g.n : null)
-          lastTap = now; lastTapPos = { x: g.x, y: g.y }
-        }
-      } else if (g.kind === 'two' && !g.moved && now - g.t0 < 320) {
-        click(1, mode === 'touch' ? toNorm(g.c0.x, g.c0.y) : null)
-        navigator.vibrate?.(12)
-      } else if (g.kind === 'three' && !g.moved && now - g.t0 < 360) setChrome((v) => !v)
-      g = null
-    }
-    const cancel = (e) => {
-      if (e.pointerType === 'mouse') return syncButtons(e, 0)
-      pts.delete(e.pointerId)
-      if (pts.size) return
-      if (g?.dragging) press(0)
-      clearTimeout(g?.long)
-      g = null
-    }
-    const wheel = (e) => {
-      if (!live) return
-      e.preventDefault()
-      const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1
-      ctl({ t: 'wheel', dy: Math.round(-e.deltaY * unit * 1.2), dx: Math.round(e.deltaX * unit * 1.2) })
-    }
-    const menu = (e) => e.preventDefault()
-    el.addEventListener('pointerdown', down)
-    el.addEventListener('pointermove', moveEv)
-    el.addEventListener('pointerup', up)
-    el.addEventListener('pointercancel', cancel)
-    el.addEventListener('wheel', wheel, { passive: false })
-    el.addEventListener('contextmenu', menu)
-    return () => {
-      cancelAnimationFrame(raf)
-      cancelAnimationFrame(glide)
-      clearTimeout(g?.long)
-      el.removeEventListener('pointerdown', down)
-      el.removeEventListener('pointermove', moveEv)
-      el.removeEventListener('pointerup', up)
-      el.removeEventListener('pointercancel', cancel)
-      el.removeEventListener('wheel', wheel)
-      el.removeEventListener('contextmenu', menu)
-    }
-  }, [mode, live]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!stage.current) return
+    return bindGestures(stage.current, client, {
+      live: () => client.state === 'live', mode: () => modeRef.current, overlay, cursor: () => cursor.current, predict, screenPx, toNorm,
+      zoom: () => tf.current, setZoom: (t) => { cancelAnimationFrame(glide.current); before.current = null; apply(t) },
+    }, { onTap: (b) => act.current.onTap(b), onChrome: () => act.current.onChrome(), spent: () => act.current.spent() })
+  }, [client, mode]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- teclado fisico (computador ou teclado bluetooth no celular): tecla por tecla
   useEffect(() => {
@@ -499,6 +440,7 @@ export default function RemoteSession({ client, c }) {
       const down = e.type === 'keydown'
       if (down) held.add(vk); else held.delete(vk)
       ctl({ t: 'key', vk, d: down ? 1 : 0 })
+      if (!down) spent()
     }
     const blur = () => { for (const vk of held) ctl({ t: 'key', vk, d: 0 }); held.clear() }
     addEventListener('keydown', onKey, true)
@@ -507,124 +449,180 @@ export default function RemoteSession({ client, c }) {
     return () => { blur(); removeEventListener('keydown', onKey, true); removeEventListener('keyup', onKey, true); removeEventListener('blur', blur) }
   }, [live]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ---- teclado virtual do celular: textarea escondida; compara o texto (funciona com IME/autocorretor)
-  const SENT = '​'
-  const last = useRef(SENT)
-  const composing = useRef(false)
-  const onType = () => {
-    const el = kbd.current
-    // Por caractere (nao por unidade UTF-16): apagar um emoji e um Backspace so.
-    const cur = Array.from(el.value), prev = Array.from(last.current)
-    let i = 0
-    while (i < prev.length && i < cur.length && prev[i] === cur[i]) i++
-    const removed = prev.length - i, added = cur.slice(i).join('')
-    const tap = (vk) => { ctl({ t: 'key', vk, d: 1 }); ctl({ t: 'key', vk, d: 0 }) }
-    for (let k = 0; k < removed; k++) tap(VK.BACK)
-    // Ctrl, Alt ou Win fixos: letras viram teclas (Ctrl + C), ja que texto Unicode nao dispara atalhos.
-    const shortcut = modsRef.current.some((vk) => vk !== VK.SHIFT)
-    added.split('\n').forEach((part, idx) => {
-      if (idx > 0) tap(VK.ENTER)
-      const clean = part.replaceAll(SENT, '')
-      if (!clean) return
-      if (!shortcut) return client.sendText(clean)
-      for (const ch of clean) { const vk = charToVk(ch); if (vk) tap(vk); else client.sendText(ch) }
-    })
-    last.current = el.value
-    if (!composing.current && (cur.length > 120 || cur.includes('\n') || cur[0] !== SENT)) { el.value = SENT; last.current = SENT }
+  // ---- acoes rapidas (painel inicial, arquivos, avisos)
+  const pasteText = (text, enter = false) => {
+    client.sendClip(text)
+    setTimeout(() => { combo([VK.CTRL, VK.V]); if (enter) setTimeout(() => tap(VK.ENTER), 120) }, 120)
+    setPanel(null)
   }
-  const openKeyboard = () => {
-    const el = kbd.current
-    if (typing) { el.blur(); setTyping(false); return }
-    el.value = SENT; last.current = SENT
-    el.focus({ preventScroll: true })
-    setTyping(true)
-    setSheet(null)
+  const pasteFiles = async (paths) => {
+    try { await client.rpc('clipfiles', { paths }); combo([VK.CTRL, VK.V]); setPanel(null) } catch (e) { say(e.message) }
+  }
+  const fetchCopied = async (kind) => {
+    try {
+      const got = kind === 'image' ? { files: [await client.rpc('clipimage')] } : await client.rpc('clip')
+      if (got?.files?.length) { void client.transfers.download(got.files); say(got.files.length === 1 ? got.files[0].name : got.files.length + ' arquivos', { label: 'Ver', run: () => setPanel('transfers') }) }
+      else if (got?.image) await fetchCopied('image')
+      else say('Nada selecionado')
+    } catch (e) { say(e.message) }
+  }
+  const actions = {
+    pasteText, pasteFiles,
+    paste: async () => { const text = await readClipboard(); if (text) pasteText(text); else setPanel('clip') },
+    // Com a copia automatica o texto chega sozinho; sem ela, pede.
+    copy: () => { combo([VK.CTRL, VK.C]); if (!desk || !pref('remoteSync')) setTimeout(() => ctl({ t: 'getclip' }), 300); setPanel(null) },
+    grab: () => { combo([VK.CTRL, VK.C]); setTimeout(() => fetchCopied('files'), 450) },
+    send: async () => {
+      const files = await pickFiles()
+      if (files.length) void upload(files)
+    },
+    shot: () => {
+      const source = onCanvas ? canvas.current : video.current, out = document.createElement('canvas')
+      out.width = dims.current?.w || source.videoWidth; out.height = dims.current?.h || source.videoHeight
+      out.getContext('2d').drawImage(source, 0, 0)
+      const name = `Tela ${stamp()}.png`
+      out.toBlob(async (blob) => {
+        try { const saved = await saveImage(blob, name); say('Foto salva', canShare(saved) ? { label: 'Compartilhar', run: () => shareFile(saved, name) } : null) } catch (e) { say(e.message) }
+      }, 'image/png')
+      setPanel(null)
+    },
+    rotate: () => { const on = !turned; setTurned(on); void rotate(on); setPanel(null) },
+  }
+  const upload = async (files) => {
+    setPanel(null)
+    say(files.length === 1 ? 'Enviando ' + files[0].name : `Enviando ${files.length} arquivos`)
+    const done = await client.transfers.upload(files)
+    if (done.length) say(done.length === 1 ? 'No PC: ' + done[0].remote.name : done.length + ' arquivos no PC', { label: 'Colar', run: () => pasteFiles(done.map((i) => i.remote.path)) })
   }
 
-  const q = c.info?.quality ?? client.quality
+  // ---- avisos do PC
+  const onEvent = useRef(null)
+  onEvent.current = async (e) => {
+    if (e.t === 'clip') {
+      if (e.auto) { if (await writeClipboard(e.text)) say('Copiado do PC') } else if (panel !== 'clip') { await writeClipboard(e.text); say('Copiado do PC') }
+    } else if (e.t === 'copied') say(e.kind === 'image' ? 'Imagem copiada no PC' : e.count === 1 ? 'Arquivo copiado no PC' : e.count + ' arquivos copiados no PC', { label: 'Baixar', run: () => fetchCopied(e.kind) })
+    else if (e.t === 'push') say(e.files.length === 1 ? 'Do PC: ' + e.files[0].name : `Do PC: ${e.files.length} arquivos`, { label: 'Ver', run: () => setPanel('transfers') })
+    else if (e.t === 'edit' && !fine) {
+      if (e.on && typing) reveal(e.x, e.y)
+      else if (e.on && !panel && pref('remoteAutoKeys') && performance.now() - tapAt.current < TAP_FOCUS_MS) openKeyboard(true)
+      else if (!e.on && typing && auto.current) closeKeyboard()
+    } else if (e.t === 'shared') void upload(e.files)
+    else if (e.t === 'notice') say(e.text)
+  }
+  useEffect(() => client.onEvent((e) => void onEvent.current(e)), [client])
+  // Primeira vez: onde ver os gestos.
+  useEffect(() => {
+    if (!live || fine || pref('remoteHinted')) return
+    const t = setTimeout(() => { setPref('remoteHinted', true); say('Conheça os gestos', { label: 'Ver', run: () => setPanel('gestures') }) }, 1500)
+    return () => clearTimeout(t)
+  }, [live, fine, say])
+
+  // ---- paineis
+  const [full, setFull] = useState(client.videoHidden)
+  const covered = !!panel && !wide && full && !fine
+  // Folha inteira por cima: o PC para o video e a banda fica para os arquivos.
+  useEffect(() => { if (desk || client.videoHidden) client.setVideo(!covered) }, [covered, desk, client])
+  useEffect(() => { if (!panel) setFull(false) }, [panel])
+  const memory = useRef({})
+  const s = {
+    client, c, desk, fine, turned, combo, key, toast: say, act: actions, memory: memory.current, back: panelBack,
+    open: (name) => { kbd.current?.blur(); setPanel(name) }, close: () => setPanel(null),
+  }
+  const View = panel && VIEWS[panel]
+  const toggle = (name) => { kbd.current?.blur(); setPanel((p) => (p === name || (name === 'home' && p && p !== 'files' && p !== 'transfers' && p !== 'windows') || (name === 'files' && p === 'transfers') ? null : name)) }
+  const files = transferSum(useTransfers(client))
   const screens = c.info?.screens ?? c.target?.screens ?? []
-  const toggleSheet = (name) => setSheet((s) => (s === name ? null : name))
+  const blocked = live && { admin: ['Janela de administrador: use o PC', <ShieldAlert size={14}/>], secure: ['Windows bloqueado ou pedindo permissão', <Lock size={14}/>] }[c.pcState]
+  const tab = { home: 'home', files: 'files', transfers: 'files', windows: 'windows' }[panel] ?? (panel ? 'home' : null)
 
-  return <div className={'rc-session' + (chrome ? '' : ' is-bare') + (fine ? ' is-fine' : '')} style={{ '--kb': kb + 'px' }}>
+  return <div className={'rc-session' + (chrome ? '' : ' is-bare') + (fine ? ' is-fine' : '') + (wide ? ' is-wide' : ' is-tall') + (typing ? ' is-typing' : '')} style={{ '--kb': kb + 'px' }}>
     <div ref={stage} className={'rc-stage mode-' + mode} tabIndex={-1} aria-label="Tela do PC">
+      <i className="rc-pad" aria-hidden="true"/>
       <div ref={view} className={'rc-view' + (onCanvas ? ' on-canvas' : '')}>
         <canvas ref={canvas}/>
-        <video ref={video} autoPlay playsInline muted={!c.info?.audio} onLoadedData={() => { if (!onCanvas) setShown(true) }}/>
+        <video ref={video} poster={BLANK} autoPlay playsInline muted={!c.info?.audio} onLoadedData={() => { if (!onCanvas) setShown(true) }}/>
       </div>
       <svg ref={curEl} className="rc-cursor" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path ref={curPath} d={ARROW}/></svg>
-      {(!live || !shown) && <div className={'rc-wait' + (shown ? ' is-over' : '')} role="status"><Loader2 className="rc-spin" size={22}/><span>{c.state === 'reconnecting' ? 'Reconectando' : c.target?.name}</span></div>}
+      {(!live || !shown) && !(live && panel) && <div className={'rc-wait' + (shown ? ' is-over' : '')} role="status"><Loader2 className="rc-spin" size={22}/><span>{c.state === 'reconnecting' ? 'Reconectando' : c.target?.name}</span></div>}
     </div>
 
     <textarea ref={kbd} className="rc-kbd" aria-label="Teclado" autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="send"
-      onInput={onType} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false; onType() }}
-      onBlur={() => setTyping(false)}/>
+      onInput={onType} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false; onType() }} onBlur={onKbdBlur}/>
 
-    <div className="rc-hud">
-      <span className="rc-stat mono" data-tip="Dados desta sessão"><Signal size={12}/>{fmtMB(c.stats?.bytes ?? 0)}<i/>{fmtMbps(c.stats?.mbps ?? 0)}{c.stats?.rtt != null && <><i/>{c.stats.rtt} ms</>}</span>
-      {zoomed && <button className="rc-chip" aria-label="Tirar zoom" onClick={resetZoom}><ZoomOut size={15}/></button>}
+    <div className="rc-hud" ref={hud}>
+      <span className="rc-stat mono" data-tip="Dados desta sessão"><Signal size={12}/>{c.stats?.rtt != null ? c.stats.rtt + ' ms' : '…'}<i/>{fmtMbps(c.stats?.mbps ?? 0)}<i/>{fmtMB(c.stats?.bytes ?? 0)}</span>
+      <span className="rc-hud-right">
+        {files.count > 0 && <button className="rc-chip is-files mono" style={{ '--v': files.part }} aria-label="Transferências" onClick={() => s.open('transfers')}>{Math.round(files.part * 100)}%</button>}
+        {screens.length > 1 && <button className="rc-chip mono" aria-label="Trocar de tela" onClick={() => { const i = screens.findIndex((x) => x.sourceId === c.info?.screen); client.setScreen(screens[(i + 1) % screens.length].sourceId); buzz() }}><Monitor size={15}/>{screens.findIndex((x) => x.sourceId === c.info?.screen) + 1}</button>}
+        {!fine && <button className="rc-chip" aria-label={zoomed ? 'Tirar zoom' : 'Ampliar'} onClick={() => { before.current = null; if (zoomed) resetZoom(); else { const p = cursor.current; zoomTo(centered(p.x, p.y, wide ? 1.8 : 2.4)) } }}>{zoomed ? <ZoomOut size={16}/> : <ZoomIn size={16}/>}</button>}
+      </span>
     </div>
+    {blocked && <div className="rc-banner" role="status">{blocked[1]}{blocked[0]}</div>}
 
-    {typing && <div className="rc-keys" role="toolbar" aria-label="Teclas">
-      {MODS.map(([label, vk]) => <button key={label} className={mods.includes(vk) ? 'is-on' : ''} onPointerDown={(e) => e.preventDefault()} onClick={() => toggleMod(vk)}>{label}</button>)}
-      <button onPointerDown={(e) => e.preventDefault()} onClick={() => key(VK.ESC)}>Esc</button>
-      <button onPointerDown={(e) => e.preventDefault()} onClick={() => key(VK.TAB)}>Tab</button>
-      <button aria-label="Esquerda" onPointerDown={(e) => e.preventDefault()} onClick={() => key(VK.LEFT)}><ArrowLeft size={15}/></button>
-      <button aria-label="Cima" onPointerDown={(e) => e.preventDefault()} onClick={() => key(VK.UP)}><ArrowUp size={15}/></button>
-      <button aria-label="Baixo" onPointerDown={(e) => e.preventDefault()} onClick={() => key(VK.DOWN)}><ArrowDown size={15}/></button>
-      <button aria-label="Direita" onPointerDown={(e) => e.preventDefault()} onClick={() => key(VK.RIGHT)}><ArrowRight size={15}/></button>
-      <button onPointerDown={(e) => e.preventDefault()} onClick={() => key(VK.DEL)}>Del</button>
-    </div>}
+    {zoomed && !fine && !typing && !panel && <div className="rc-map" ref={map} aria-hidden="true" onPointerDown={onMap} onPointerMove={onMap}><canvas/><i/></div>}
+    {buttons && !fine && !typing && !panel && <MouseButtons client={client} settle={() => { const p = cursor.current; if (overlay() && p.known) client.sendPos(p.x, p.y) }}/>}
+    {typing && !fine && <KeyBar mods={mods} onMod={toggleMod} onKey={(vk) => { tap(vk); buzz(5) }} onUp={() => spent()} onHide={closeKeyboard}/>}
 
-    {sheet && <div className="rc-sheet" role="dialog" aria-label={sheet}>
-      {sheet === 'keys' && <div className="rc-grid">
-        {SHORTCUTS.map(([label, vks]) => <button key={label} onClick={() => combo(vks)}>{label}</button>)}
-      </div>}
-      {sheet === 'media' && <div className="rc-media">
-        <button aria-label="Anterior" onClick={() => key(VK.PREV)}><SkipBack size={18}/></button>
-        <button aria-label="Tocar ou pausar" className="rc-big" onClick={() => key(VK.PLAY)}><Pause size={20}/></button>
-        <button aria-label="Próxima" onClick={() => key(VK.NEXT)}><SkipForward size={18}/></button>
-        <button aria-label="Diminuir volume" onClick={() => key(VK.VOLDOWN)}><Volume1 size={18}/></button>
-        <button aria-label="Mudo" onClick={() => key(VK.MUTE)}><VolumeX size={18}/></button>
-        <button aria-label="Aumentar volume" onClick={() => key(VK.VOLUP)}><Volume2 size={18}/></button>
-      </div>}
-      {sheet === 'clip' && <div className="rc-clip">
-        <textarea value={clipText} onChange={(e) => setClipText(e.target.value)} placeholder="Texto" aria-label="Área de transferência"/>
-        <div>
-          <button data-tip="Pegar do PC" aria-label="Pegar do PC" onClick={() => ctl({ t: 'getclip' })}><ClipboardCopy size={16}/>PC</button>
-          <button data-tip="Copiar aqui" aria-label="Copiar aqui" disabled={!clipText} onClick={() => navigator.clipboard?.writeText(clipText).catch(() => {})}><ClipboardCopy size={16}/>Aqui</button>
-          <button className="rc-primary" aria-label="Colar no PC" disabled={!clipText} onClick={() => { client.sendClip(clipText); setTimeout(() => combo([VK.CTRL, VK.V]), 120); setSheet(null) }}><ClipboardPaste size={16}/>Colar</button>
-        </div>
-      </div>}
-      {sheet === 'more' && <div className="rc-more">
-        <Segmented size="sm" label="Qualidade" value={q} onChange={(v) => client.setQuality(v)}
-          options={QUALITIES.map((x) => ({ value: x.id, text: x.label, tip: `${x.height}p ${x.fps} fps · até ${fmtGB(estimateMBh(x, c.info?.audio))}` }))}/>
-        {screens.length > 1 && <Segmented size="sm" label="Tela" value={c.info?.screen ?? screens[0]?.sourceId} onChange={(v) => client.setScreen(v)}
-          options={screens.map((x, i) => ({ value: x.sourceId, icon: <Monitor size={14}/>, text: String(i + 1), tip: x.width ? `${x.width}×${x.height}` : x.name }))}/>}
-        <div className="rc-more-row">
-          <span><Volume2 size={15}/>Som do PC</span>
-          <Switch on={!!c.info?.audio} label="Som do PC" onChange={(on) => client.setAudio(on)}/>
-        </div>
-        <div className="rc-more-row">
-          <span><MousePointer2 size={15}/>Velocidade</span>
-          <input type="range" min="0.6" max="3.4" step="0.2" defaultValue={localStorage.getItem('visor.remoteSpeed') || 1.6} aria-label="Velocidade do cursor"
-            onChange={(e) => localStorage.setItem('visor.remoteSpeed', e.target.value)}/>
-        </div>
-        <div className="rc-more-actions">
-          <button onClick={() => { ctl({ t: 'lock' }); setSheet(null) }}><Lock size={15}/>Bloquear PC</button>
-          {!desktop && <button onClick={() => window.VisorNative ? window.VisorNative.immersive(true) : document.documentElement.requestFullscreen?.().catch(() => {})}><Maximize size={15}/>Tela cheia</button>}
-        </div>
-      </div>}
-    </div>}
+    {View && <Sheet title={PANELS[panel]} side={wide} start={TALL.has(panel) ? 'full' : 'half'} onSize={(v) => setFull(v === 'full')} onClose={() => setPanel((p) => (p === panel ? null : p))}
+      onBack={UP[panel] ? () => setPanel(UP[panel]) : null}><View key={panel} s={s}/></Sheet>}
+
+    {toast && <div className="rc-toast" key={toast.id} role="status"><span>{toast.text}</span>{toast.action && <button onClick={() => { setToast(null); toast.action.run() }}>{toast.action.label}</button>}</div>}
 
     <nav className="rc-toolbar" aria-label="Controles">
-      {!fine && <button className={'rc-mode'} aria-label={mode === 'pad' ? 'Touchpad' : 'Toque direto'} data-tip={mode === 'pad' ? 'Touchpad' : 'Toque direto'}
-        onClick={() => setMode((m) => (m === 'pad' ? 'touch' : 'pad'))}>{mode === 'pad' ? <MousePointer2 size={18}/> : <Hand size={18}/>}</button>}
-      {!desktop && <button className={typing ? 'is-on' : ''} aria-label="Teclado" data-tip="Teclado" onPointerDown={(e) => e.preventDefault()} onClick={openKeyboard}><Keyboard size={18}/></button>}
-      <button className={sheet === 'keys' ? 'is-on' : ''} aria-label="Atalhos" data-tip="Atalhos" onClick={() => toggleSheet('keys')}><Command size={18}/></button>
-      <button className={sheet === 'media' ? 'is-on' : ''} aria-label="Mídia" data-tip="Mídia" onClick={() => toggleSheet('media')}><Volume2 size={18}/></button>
-      <button className={sheet === 'clip' ? 'is-on' : ''} aria-label="Área de transferência" data-tip="Área de transferência" onClick={() => toggleSheet('clip')}><ClipboardPaste size={18}/></button>
-      <button className={sheet === 'more' ? 'is-on' : ''} aria-label="Ajustes" data-tip="Ajustes" onClick={() => toggleSheet('more')}><Monitor size={18}/></button>
-      <button className="rc-end" aria-label="Desconectar" data-tip="Desconectar" onClick={() => client.disconnect()}><X size={18}/></button>
+      {!fine && <button aria-label={mode === 'pad' ? 'Touchpad' : 'Toque direto'} data-tip={mode === 'pad' ? 'Touchpad' : 'Toque direto'}
+        onClick={() => { setTouchMode(mode === 'pad' ? 'touch' : 'pad'); say(mode === 'pad' ? 'Toque direto' : 'Touchpad') }}>{mode === 'pad' ? <MousePointer2 size={20}/> : <Hand size={20}/>}</button>}
+      {!fine && <button aria-label="Teclado" data-tip="Teclado" onPointerDown={(e) => e.preventDefault()} onClick={() => openKeyboard()}><Keyboard size={20}/></button>}
+      {desk && <button className={tab === 'windows' ? 'is-on' : ''} aria-label="Janelas" data-tip="Janelas" onClick={() => toggle('windows')}><AppWindow size={20}/></button>}
+      {desk && <button className={tab === 'files' ? 'is-on' : ''} aria-label="Arquivos" data-tip="Arquivos" onClick={() => toggle('files')}><FolderOpen size={20}/></button>}
+      <button className={tab === 'home' ? 'is-on' : ''} aria-label="Painel" data-tip="Painel" onClick={() => toggle('home')}><LayoutGrid size={20}/></button>
+      <button className="rc-end" aria-label="Desconectar" data-tip="Desconectar" onClick={() => client.disconnect()}><X size={20}/></button>
     </nav>
+    {!chrome && <button className="rc-reveal" aria-label="Mostrar controles" onClick={() => setChrome(true)}><i/></button>}
   </div>
+}
+
+// ---------------------------------------------------------------- teclas acima do teclado do celular
+const MODS = [['Ctrl', VK.CTRL], ['Alt', VK.ALT], ['Shift', VK.SHIFT], ['Win', VK.WIN]]
+const NAV = [['Esquerda', VK.LEFT, <ArrowLeft size={16}/>], ['Cima', VK.UP, <ArrowUp size={16}/>], ['Baixo', VK.DOWN, <ArrowDown size={16}/>], ['Direita', VK.RIGHT, <ArrowRight size={16}/>],
+  ['Del', VK.DEL], ['Home', VK.HOME], ['End', VK.END], ['PgUp', VK.PGUP], ['PgDn', VK.PGDN], ['Ins', VK.INS], ['PrtSc', VK.PRINT]]
+const FN = Array.from({ length: 12 }, (_, i) => ['F' + (i + 1), 0x70 + i])
+
+function KeyBar({ mods, onMod, onKey, onUp, onHide }) {
+  const [fn, setFn] = useState(false)
+  const timer = useRef(0)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  // Segurar repete, como num teclado de verdade. preventDefault: o toque nao tira o foco e o teclado fica aberto.
+  const hold = (vk) => ({
+    onPointerDown: (e) => {
+      e.preventDefault()
+      onKey(vk)
+      const again = () => { onKey(vk); timer.current = setTimeout(again, 45) }
+      clearTimeout(timer.current)
+      timer.current = setTimeout(again, 380)
+    },
+    onPointerUp: () => { clearTimeout(timer.current); onUp() },
+    onPointerCancel: () => { clearTimeout(timer.current); onUp() },
+    onPointerLeave: () => clearTimeout(timer.current),
+  })
+  const plain = { onPointerDown: (e) => e.preventDefault() }
+  return <div className="rc-keys" role="toolbar" aria-label="Teclas">
+    <div>
+      <button {...hold(VK.ESC)}>Esc</button>
+      <button {...hold(VK.TAB)}>Tab</button>
+      {MODS.map(([label, vk]) => <button key={label} aria-pressed={!!mods[vk]} className={mods[vk] === 2 ? 'is-on is-locked' : mods[vk] ? 'is-on' : ''} {...plain} onClick={() => onMod(vk)}>{label}</button>)}
+      <button className={fn ? 'is-on' : ''} aria-pressed={fn} {...plain} onClick={() => setFn(!fn)}>Fn</button>
+      <button aria-label="Fechar teclado" {...plain} onClick={onHide}><KeyboardOff size={17}/></button>
+    </div>
+    <div className="is-scroll">{(fn ? FN : NAV).map(([label, vk, icon]) => <button key={label} aria-label={label} {...hold(vk)}>{icon ?? label}</button>)}</div>
+  </div>
+}
+
+// ---------------------------------------------------------------- botoes do mouse (segurar para arrastar com o outro dedo)
+function MouseButtons({ client, settle }) {
+  const [down, setDown] = useState({})
+  const held = useRef(down)
+  const set = (b, d) => { if (!!held.current[b] === d) return; settle(); client.sendCtl({ t: 'btn', b, d: d ? 1 : 0 }); held.current = { ...held.current, [b]: d }; setDown(held.current); if (d) buzz() }
+  useEffect(() => () => { for (const [b, d] of Object.entries(held.current)) if (d) client.sendCtl({ t: 'btn', b: Number(b), d: 0 }) }, [client])
+  return <div className="rc-buttons">{[[0, 'Botão esquerdo'], [2, 'Botão do meio'], [1, 'Botão direito']].map(([b, label]) => <button key={b} aria-label={label} className={down[b] ? 'is-on' : ''}
+    onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); set(b, true) }} onPointerUp={() => set(b, false)} onPointerCancel={() => set(b, false)}/>)}</div>
 }

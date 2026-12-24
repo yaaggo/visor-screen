@@ -6,7 +6,9 @@
 import { createIceLoader } from '../ice.js'
 import { API_BASE } from '../env.js'
 import { hostsIn, remoteBus } from './bus.js'
-import { defaultQuality, deviceIdentity, quality, rid } from './shared.js'
+import { defaultQuality, deviceIdentity, quality, rememberHost, rid } from './shared.js'
+import { jsonReader, sendJson } from './transfer.js'
+import { Transfers } from './transfers.js'
 
 const loadIce = createIceLoader(`${API_BASE}/api/turn`)
 const HELLO_EVERY_MS = 2500
@@ -17,6 +19,8 @@ const RETRY_MS = [0, 800, 1500, 3000, 5000]
 const GIVE_UP_MS = 90000        // com a pagina visivel
 const TEXT_CHUNK = 400          // o PC aceita ate 500 caracteres por mensagem de texto
 const MAX_CLIP = 60_000        // uma mensagem do DataChannel leva ate 256 KB
+const CALL_MS = 20000
+const MAX_CLIPS = 20
 const EMPTY_STATS = { bytes: 0, mbps: 0, rtt: null, fps: null, width: null, height: null }
 const RESUMABLE = new Set(['timeout', 'error'])
 
@@ -31,6 +35,10 @@ export class RemoteClient {
     this.cursorFns = new Set()
     this.pos = 0
     this.closed = false
+    this.calls = new Map() // pedidos ao PC esperando resposta
+    this.nextCall = 0
+    this.eventFns = new Set()
+    this.transfers = new Transfers(this)
     this.reset()
   }
 
@@ -40,6 +48,11 @@ export class RemoteClient {
     this.stream = null
     this.info = null
     this.clip = null
+    this.clips = [] // textos copiados nesta sessao, dos dois lados (o mais novo primeiro)
+    this.pcState = 'ok' // ok | admin | secure: nos dois ultimos o Windows ignora mouse e teclado
+    this.edit = null    // campo de texto em foco no PC: { x, y, h }
+    this.privacy = false
+    this.videoHidden = false
     this.resuming = false
     this.tries = 0
     this.audioOn = false
@@ -51,7 +64,8 @@ export class RemoteClient {
     if (this.closed) return
     this.onChange?.({
       status: this.bus?.status ?? null, hosts: this.hosts, state: this.state, code: this.code, target: this.target,
-      stream: this.stream, info: this.info, stats: { ...this.stats }, clip: this.clip,
+      stream: this.stream, info: this.info, stats: { ...this.stats }, clip: this.clip, clips: this.clips,
+      pcState: this.pcState, privacy: this.privacy, caps: this.caps,
     })
   }
 
@@ -116,6 +130,7 @@ export class RemoteClient {
     this.target = { hostId: host.hostId, name: host.name, screens: host.screens ?? [] }
     this.quality = opts.quality ?? defaultQuality()
     this.screen = opts.screen ?? null
+    this.videoHidden = !!opts.filesOnly
     this.ask()
   }
 
@@ -147,6 +162,7 @@ export class RemoteClient {
   // Fim definitivo com motivo (denied | busy | lost | failed): o aviso fica ate o usuario fechar.
   finish(state) {
     this.closePc()
+    this.transfers.cancelAll()
     const { target } = this
     this.reset()
     this.target = target
@@ -166,8 +182,8 @@ export class RemoteClient {
     this.closePc()
     this.tries++
     this.set('reconnecting')
-    // Pagina escondida: espera voltar (resume), sem gastar bateria nem o prazo.
-    if (document.visibilityState === 'hidden') return
+    // Pagina escondida: espera voltar (resume), sem gastar bateria nem o prazo. Com arquivos no meio, continua tentando.
+    if (document.visibilityState === 'hidden' && !this.transfers.active) return
     if (Date.now() - this.lostAt > GIVE_UP_MS) return this.finish('failed')
     this.timer = setTimeout(() => this.ask(), delay)
   }
@@ -226,6 +242,11 @@ export class RemoteClient {
     this.ctl = pc.createDataChannel('ctl', { ordered: true })
     this.move = pc.createDataChannel('move', { ordered: false, maxRetransmits: 0 })
     this.ctl.onmessage = this.move.onmessage = (e) => this.onData(e.data)
+    // Pedidos ao PC e arquivos: canal proprio, para uma lista grande nao segurar os cliques.
+    this.data = pc.createDataChannel('data', { ordered: true, priority: 'low' })
+    this.data.binaryType = 'arraybuffer'
+    const read = jsonReader((m) => this.onDesk(m))
+    this.data.onmessage = (e) => (typeof e.data === 'string' ? read(e.data) : this.transfers.onFrame(e.data))
     this.ctl.onopen = () => { this.beat = setInterval(() => this.sendCtl({ t: 'hb' }), 2000) }
     // O PC fechou a conexao (app encerrado): o 'bye' com o motivo costuma chegar antes; sem ele, reconecta.
     this.ctl.onclose = () => { if (alive()) this.dropTimer ??= setTimeout(() => { if (alive()) this.drop() }, 1200) }
@@ -271,10 +292,76 @@ export class RemoteClient {
     } else if (m.t === 'info') {
       this.info = m
       this.screen = m.screen
+      if (m.state) this.pcState = m.state
+      this.privacy = !!m.privacy
+      if (m.caps) rememberHost({ hostId: this.target?.hostId, name: m.name, macs: m.macs })
+      // Conexao nova: o PC volta a saber o que este aparelho quer receber.
+      if (this.greeted !== this.ctl) {
+        this.greeted = this.ctl
+        this.sendCtl({ t: 'sync', on: localStorage.getItem('visor.remoteSync') !== '0' })
+        this.sendCtl({ t: 'edit', on: localStorage.getItem('visor.remoteAutoKeys') !== '0' })
+        if (this.videoHidden) this.sendCtl({ t: 'video', on: false })
+        if (document.visibilityState === 'hidden') this.sendCtl({ t: 'pause', on: true })
+      }
+      if (this.canCall && this.called !== this.data) {
+        this.called = this.data
+        this.transfers.resume()
+        this.fire({ t: 'ready' })
+      }
       // O PC reiniciou no meio da sessao: o som volta como estava.
       if (this.audioOn && !m.audio && !this.audioAsked) { this.audioAsked = true; this.sendCtl({ t: 'audio', on: true }) }
       this.emit()
-    } else if (m.t === 'clip') { this.clip = { text: String(m.s ?? ''), at: Date.now() }; this.emit() }
+    } else if (m.t === 'clip') {
+      const text = String(m.s ?? '')
+      this.clip = { text, at: Date.now() }
+      this.remember(text, 'pc')
+      this.fire({ t: 'clip', text, auto: !!m.auto })
+      this.emit()
+    } else if (m.t === 'state') { this.pcState = m.state; this.emit() }
+    else if (m.t === 'edit') { this.edit = m.on ? { x: m.x, y: m.y, h: m.h } : null; this.fire(m) }
+    else if (m.t === 'copied') this.fire(m)
+  }
+
+  // Avisos para a interface: ready, clip, copied (arquivos ou imagem copiados no PC), edit, push.
+  onEvent(fn) { this.eventFns.add(fn); return () => this.eventFns.delete(fn) }
+  fire(event) { for (const fn of this.eventFns) fn(event) }
+
+  remember(text, from) {
+    if (!text.trim()) return
+    this.clips = [{ text, from, at: Date.now() }, ...this.clips.filter((c) => c.text !== text)].slice(0, MAX_CLIPS)
+  }
+
+  // ---------- pedidos ao PC ----------
+
+  get caps() { return this.info?.caps ?? [] }
+  get canCall() { return this.data?.readyState === 'open' && this.caps.includes('desk') }
+  get videoOn() { return !this.videoHidden && document.visibilityState === 'visible' }
+  sendData(m) { return sendJson(this.data, m) }
+
+  rpc(name, args) {
+    const lost = () => Object.assign(new Error('Sem conexão'), { lost: true })
+    if (!this.canCall) return Promise.reject(lost())
+    const id = ++this.nextCall
+    return new Promise((resolve, reject) => {
+      // Compactar e listar programas pela primeira vez demoram.
+      const timer = setTimeout(() => { this.calls.delete(id); reject(new Error('O PC não respondeu')) }, name === 'zip' ? 600000 : CALL_MS)
+      this.calls.set(id, { resolve, reject, timer, lost })
+      if (!this.sendData({ t: 'rpc', id, m: name, a: args })) { clearTimeout(timer); this.calls.delete(id); reject(lost()) }
+    })
+  }
+
+  onDesk(m) {
+    if (m.t === 'res') {
+      const call = this.calls.get(m.id)
+      if (!call) return
+      this.calls.delete(m.id)
+      clearTimeout(call.timer)
+      return m.e ? call.reject(new Error(m.e)) : call.resolve(m.v)
+    }
+    if (m.t === 'ack') return this.transfers.onAck(m.id, m.at)
+    if (m.t === 'fail') return this.transfers.onFail(m.id, m.e)
+    // Arquivos mandados pelo PC: chegam sem perguntar, e o proprio dono da conta que mandou.
+    if (m.t === 'push' && m.files?.length) { this.transfers.download(m.files); this.fire(m) }
   }
 
   onCursor(fn) { this.cursorFns.add(fn); return () => this.cursorFns.delete(fn) }
@@ -320,7 +407,19 @@ export class RemoteClient {
     for (let i = 0; i < chars.length; i += TEXT_CHUNK / 2) this.sendCtl({ t: 'text', s: chars.slice(i, i + TEXT_CHUNK / 2).join('') })
   }
 
-  sendClip(text) { this.sendCtl({ t: 'clip', s: text.slice(0, MAX_CLIP) }) }
+  sendClip(text) {
+    this.remember(text, 'me')
+    this.sendCtl({ t: 'clip', s: text.slice(0, MAX_CLIP) })
+    this.emit()
+  }
+
+  setPrivacy(on) { this.privacy = on; this.sendCtl({ t: 'privacy', on }); this.emit() }
+  // Painel por cima da tela inteira: sem video, a banda fica para os arquivos.
+  setVideo(on) {
+    if (this.videoHidden === !on) return
+    this.videoHidden = !on
+    this.sendCtl({ t: 'video', on })
+  }
 
   setQuality(id) {
     this.quality = quality(id).id
@@ -346,11 +445,16 @@ export class RemoteClient {
     this.pos = 0
     if (this.ctl) this.ctl.onclose = this.ctl.onopen = null
     const { pc } = this
-    this.pc = this.ctl = this.move = null
+    this.pc = this.ctl = this.move = this.data = this.greeted = this.called = null
+    this.edit = null
+    for (const call of this.calls.values()) { clearTimeout(call.timer); call.reject(call.lost()) }
+    this.calls.clear()
+    this.transfers.pause()
     pc?.close()
   }
 
   disconnect() {
+    this.transfers.cancelAll()
     if (this.target && !['idle', 'denied', 'busy', 'lost', 'failed'].includes(this.state)) {
       this.sendCtl({ t: 'release' })
       this.send('bye', { sid: this.sid })

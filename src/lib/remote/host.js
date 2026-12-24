@@ -3,6 +3,7 @@
 // Pareamento: cada aparelho tem um token aleatorio; aqui fica so o SHA-256. Aparelho novo espera aprovacao na tela do
 // PC (os dois lados mostram o mesmo codigo). Midia: WebRTC 1 -> 1 com dois DataChannels abertos por quem controla:
 //   'ctl'  (confiavel, em ordem): cliques, teclas, texto, roda, ajustes
+//   'data' (confiavel): pedidos ao PC e arquivos (desk.js)
 //   'move' (sem retransmissao, sem ordem): posicoes do mouse e, na volta, o cursor do PC
 import { createIceLoader } from '../ice.js'
 import { API_BASE } from '../env.js'
@@ -12,6 +13,8 @@ import { AppAudioMixer } from '../appAudio.js'
 import { captureNative } from '../nativeCapture.js'
 import { Adapter } from '../adapt.js'
 import { remoteBus } from './bus.js'
+import { Desk } from './desk.js'
+import { sendJson } from './transfer.js'
 import { hostId, quality, readTrusted, sha256, writeTrusted } from './shared.js'
 
 const loadIce = createIceLoader(`${API_BASE}/api/turn`)
@@ -19,6 +22,7 @@ const BEAT_MS = 12000           // sem sinal de quem controla (manda a cada 2 s)
 const CONNECT_MS = 25000        // do aceite ate conectar
 const PAUSED_MS = 10 * 60000    // celular em segundo plano: video parado, sessao guardada
 const MAX_INPUT = 300_000       // caracteres por mensagem (a area de transferencia e a maior)
+const SWEEP_MS = 10 * 60000     // arquivo pela metade depois do fim da sessao: tempo para reconectar e continuar
 const MAX_CLIP = 60_000         // cabe numa mensagem do DataChannel (256 KB) mesmo com acentos e emoji
 
 const width16x9 = (height) => Math.round(height * 16 / 9 / 2) * 2
@@ -36,6 +40,8 @@ export class RemoteHost {
     this.session = null
     this.screens = []
     this.closed = false
+    this.outbox = [] // arquivos escolhidos no PC esperando o celular
+    this.pcState = 'ok'
   }
 
   snapshot() {
@@ -43,7 +49,8 @@ export class RemoteHost {
     return {
       status: this.bus?.status ?? null,
       pending: this.pending ? { name: this.pending.name, code: this.pending.code } : null,
-      session: s ? { name: s.name, connected: s.connected, quality: s.quality, audio: s.audio, screen: s.sourceId } : null,
+      session: s ? { name: s.name, connected: s.connected, quality: s.quality, audio: s.audio, screen: s.sourceId, files: !!s.desk } : null,
+      waiting: this.outbox.length,
       trusted: readTrusted(),
     }
   }
@@ -57,6 +64,9 @@ export class RemoteHost {
     this.name = name
     this.screens = screens
     this.startedAt = Date.now()
+    this.macs = await this.api.macs?.().catch(() => []) ?? []
+    if (this.closed) return
+    this.offSend = this.api.onSend?.((files) => this.sendFiles(files))
     this.bus = this.givenBus ?? remoteBus(this.uid)
     this.offMsg = (p) => this.onSignal(p)
     this.offStatus = () => this.emit()
@@ -76,6 +86,9 @@ export class RemoteHost {
   stop() {
     this.end('bye', 'off')
     this.closed = true
+    this.offSend?.()
+    clearTimeout(this.sweep)
+    this.api.pc?.('cancelall')
     clearTimeout(this.pending?.timer)
     this.pending = null
     if (!this.bus) return
@@ -160,12 +173,13 @@ export class RemoteHost {
 
   accept({ from, sid, device, name }) {
     const old = this.session
+    clearTimeout(this.sweep)
     const s = { from, sid, device, name, connected: false, paused: false, quality: 'auto', audio: false, ice: [], lastPos: -1, since: Date.now(), lastBeat: Date.now() }
     this.session = s
     if (old) {
       // O mesmo aparelho reconectando (trocou de rede, voltou do bloqueio): a captura, o som e a tela continuam.
       const keep = old.device === device
-      if (keep) Object.assign(s, { stream: old.stream, screen: old.screen, sourceId: old.sourceId, displayId: old.displayId, mixer: old.mixer, audio: old.audio, quality: old.quality, estimate: old.estimate, resumed: true })
+      if (keep) Object.assign(s, { stream: old.stream, screen: old.screen, sourceId: old.sourceId, displayId: old.displayId, mixer: old.mixer, audio: old.audio, quality: old.quality, estimate: old.estimate, privacy: old.privacy, resumed: true })
       this.release(old, keep)
     }
     s.beat = setInterval(() => this.tick(s), 1000)
@@ -179,6 +193,8 @@ export class RemoteHost {
     clearInterval(s.beat)
     clearTimeout(s.cursorTimer)
     s.offCursor?.()
+    s.offEvent?.()
+    s.desk?.close()
     if (s.pc) { s.pc.onconnectionstatechange = s.pc.onicecandidate = null; s.pc.close() }
     if (keep) return
     stopStream(s.stream)
@@ -193,6 +209,7 @@ export class RemoteHost {
     this.release(s)
     if (signal) this.reply(s.from, signal, { sid: s.sid, reason })
     this.api.session(null)
+    this.sweep = setTimeout(() => this.api.pc?.('cancelall'), SWEEP_MS)
     if (this.bus && !this.closed) this.bus.track(this.meta())
     this.emit()
   }
@@ -227,6 +244,12 @@ export class RemoteHost {
       this.emit()
     }
     pc.ondatachannel = ({ channel }) => {
+      if (channel.label === 'data') {
+        if (!this.api.pc) return
+        s.desk = new Desk(channel, this.api, { gentle: () => !s.paused && !s.hidden, alive: () => { s.lastBeat = Date.now() } })
+        channel.onopen = () => { this.info(s); this.flushFiles() }
+        return
+      }
       channel.onmessage = (e) => this.onInput(s, e.data, channel.label)
       if (channel.label === 'move') s.move = channel
       if (channel.label === 'ctl') {
@@ -235,6 +258,8 @@ export class RemoteHost {
         if (channel.readyState === 'open') this.info(s)
       }
     }
+    this.pcState = 'ok'
+    s.offEvent = this.api.onEvent?.((e) => this.onEvent(s, e)) ?? null
     if (p.quality) s.quality = quality(p.quality).id
     const q = quality(s.quality)
     const [iceServers, screens] = await Promise.all([loadIce(), this.api.displays().catch(() => this.screens)])
@@ -275,6 +300,26 @@ export class RemoteHost {
     s.offCursor = this.api.onCursor?.((c) => this.queueCursor(s, c)) ?? null
     this.info(s)
     this.emit()
+  }
+
+  // Avisos do Windows (electron/remote.cjs): estado, campo de texto em foco, algo copiado.
+  onEvent(s, e) {
+    if (this.session !== s) return
+    if (e.t === 'state') this.pcState = e.state
+    if (e.t !== 'clip') return sendJson(s.ctl, e)
+    if (!s.sync || s.paused) return
+    if (e.text) sendJson(s.ctl, { t: 'clip', s: e.text.slice(0, MAX_CLIP), auto: true })
+    else sendJson(s.ctl, { t: 'copied', kind: e.image ? 'image' : 'files', count: e.files?.length ?? 1 })
+  }
+
+  // Do PC para o celular: arrastado para o Visor, escolhido aqui ou pelo "Enviar para" do Windows.
+  sendFiles(files) {
+    this.outbox.push(...files)
+    this.flushFiles()
+    this.emit()
+  }
+  flushFiles() {
+    if (this.outbox.length && this.session?.desk?.send({ t: 'push', files: this.outbox })) { this.outbox = []; this.emit() }
   }
 
   // Captura Rust (WGC) sem o cursor: ~40 ms a menos que a do Chromium e 60 fps estaveis; o cursor vai a parte e quem
@@ -349,9 +394,9 @@ export class RemoteHost {
     // O motor nativo reduz na GPU e entrega no tamanho certo; nos outros casos quem reduz e o WebRTC.
     const native = stream.visorNative
     const source = native ? tier.height : stream.getVideoTracks()[0].getSettings().height || 1080
-    native?.setPreset({ width: width16x9(tier.height), height: tier.height, fps: s.paused ? 2 : tier.fps })?.catch?.(() => {})
+    native?.setPreset({ width: width16x9(tier.height), height: tier.height, fps: s.paused || s.hidden ? 2 : tier.fps })?.catch?.(() => {})
     await setEncoding(sender, {
-      active: !s.paused, maxBitrate: q.bitrate, maxFramerate: tier.fps, scaleResolutionDownBy: Math.max(1, source / tier.height),
+      active: !s.paused && !s.hidden, maxBitrate: q.bitrate, maxFramerate: tier.fps, scaleResolutionDownBy: Math.max(1, source / tier.height),
       priority: 'high', networkPriority: 'high',
     }, 'maintain-resolution')
     if (s.audioSender?.track) await setEncoding(s.audioSender, { maxBitrate: q.audio })
@@ -362,7 +407,7 @@ export class RemoteHost {
     const now = Date.now()
     const limit = !s.connected && now - s.since < CONNECT_MS ? CONNECT_MS : s.paused ? PAUSED_MS : BEAT_MS
     if (now - s.lastBeat > limit) return this.end('bye', 'timeout')
-    if (!s.connected || s.paused || s.sampling) return
+    if (!s.connected || s.paused || s.hidden || s.sampling) return
     // O canal do cursor perde pacotes: repete a posicao parada para quem controla nunca ficar com uma errada.
     if (s.cursor && performance.now() - (s.cursorAt ?? 0) > 900) this.queueCursor(s, s.cursor)
     s.sampling = true
@@ -378,7 +423,8 @@ export class RemoteHost {
 
   info(s) {
     if (this.session !== s || s.ctl?.readyState !== 'open' || !s.stream) return
-    s.ctl.send(JSON.stringify({ t: 'info', name: this.name, screens: this.meta().screens, screen: s.sourceId, quality: s.quality, audio: s.audio, cursor: s.stream.visorCursor ?? 'video' }))
+    s.ctl.send(JSON.stringify({ t: 'info', name: this.name, screens: this.meta().screens, screen: s.sourceId, quality: s.quality, audio: s.audio, cursor: s.stream.visorCursor ?? 'video',
+      ...(s.desk ? { caps: ['desk', 'edit', 'sync', 'privacy'], macs: this.macs, state: this.pcState, privacy: !!s.privacy } : {}) }))
   }
 
   // O helper relata o cursor a ~250 Hz; em rede movel isso custava ~0,3 Mb/s. Vai so a posicao mais nova, a 60 Hz
@@ -432,6 +478,10 @@ export class RemoteHost {
         if (s.paused) input({ t: 'release' })
         return this.tune(s)
       }
+      case 'video': { s.hidden = !m.on; return this.tune(s) }
+      case 'sync': s.sync = !!m.on; return
+      case 'edit': return this.api.edit?.(!!m.on)
+      case 'privacy': s.privacy = !!m.on; return this.api.privacy?.(s.privacy)
       case 'quality': {
         s.quality = quality(m.q).id
         s.adapter?.configure(quality(s.quality))

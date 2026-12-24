@@ -38,10 +38,26 @@ Ligue **Replay** antes de transmitir. **F9** salva os últimos 30 s ou 1 min em 
 | Segurar, ou tocar com dois dedos | botão direito |
 | Dois dedos | rolar |
 | Pinça | zoom |
-| Três dedos | mostrar ou esconder os controles |
+| Três dedos para os lados | trocar de janela |
+| Três dedos para cima ou para baixo | ver todas as janelas, área de trabalho |
+| Tocar com três dedos | esconder ou mostrar os controles |
+
+Na barra: tipo de toque, teclado, **Janelas**, **Arquivos** e **Painel** (mídia e volume, programas, atalhos, escrever e colar, desempenho,
+energia e ajustes). Tocar num campo de texto do PC abre o teclado sozinho.
+
+**Arquivos**
+
+- Do celular para o PC: **Arquivos > Enviar**, ou **Compartilhar > Visor** em qualquer app. Vai para `Downloads\Visor` ou para a pasta aberta. **Colar**, no
+  aviso final, põe o arquivo na janela da frente do PC.
+- Do PC para o celular: navegue e toque em **Baixar**. No próprio PC, botão direito no arquivo > **Enviar para > Celular (Visor)**, ou arraste para o
+  Visor. No Android fica em `Download/Visor`.
+- O ícone de pasta ao lado do PC, na lista, abre só os arquivos, sem gastar dados com a imagem.
+
+O que você copia no PC aparece copiado no celular (dá para desligar em **Ajustes**).
 
 Em dados móveis, use a qualidade **Dados** (até ~0,6 GB por hora). A imagem se ajusta sozinha quando a rede piora, e a sessão volta
-sozinha se a conexão cair. Avisos de administrador do Windows e a tela de bloqueio não aceitam o controle.
+sozinha se a conexão cair, inclusive no meio de um arquivo. Avisos de administrador do Windows e a tela de bloqueio não aceitam o
+controle: depois de **Bloquear** ou **Reiniciar**, a senha só entra no PC.
 
 ## Quando algo vai mal
 

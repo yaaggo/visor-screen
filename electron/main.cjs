@@ -6,7 +6,7 @@ const audio = require('./audio.cjs')
 const registerCapture = require('./capture.cjs')
 const { setupMini } = require('./mini.cjs')
 const { registerRemote } = require('./remote.cjs')
-const { setupBackground } = require('./background.cjs')
+const { setupBackground, sentPaths } = require('./background.cjs')
 
 const DEV_URL = process.env.VISOR_DEV_URL // ex.: http://localhost:5173
 const MEDIA_PERMS = new Set(['media', 'display-capture', 'clipboard-sanitized-write', 'fullscreen'])
@@ -133,7 +133,11 @@ function createWindow() {
   })
 }
 
-app.on('second-instance', () => background?.show())
+app.on('second-instance', (_e, argv) => {
+  const sent = sentPaths(argv)
+  if (sent.length) stopRemote.send?.(sent)
+  else background?.show()
+})
 
 app.whenReady().then(() => {
   require('./updates.cjs').registerUpdates(app, ipcMain, () => win)

@@ -2,6 +2,7 @@ import './partStyles.js'
 import { useEffect, useRef, useState } from 'react'
 import { RemoteHost } from '../lib/remote/host.js'
 import { createLocalBuses } from '../lib/remote/bus.js'
+import { createFakePc } from '../lib/remote/fakePc.js'
 import RemotePage, { RemoteHostOverlay } from './RemotePage.jsx'
 
 // Pagina de teste do controle remoto (somente `npm run dev`, em #/remoto-teste, sem login):
@@ -40,10 +41,12 @@ function fakeDesktop() {
     if (st.x !== sent.x || st.y !== sent.y || k !== sent.k) { sent = { x: st.x, y: st.y, k }; for (const fn of cursorFns) fn({ x: st.x / (W - 1), y: st.y / (H - 1), k }) }
   }
   let sent = {}
+  const pc = createFakePc()
   const cursorFns = new Set()
   const timer = setInterval(draw, 33)
   const clamp = () => { st.x = Math.max(0, Math.min(W - 1, st.x)); st.y = Math.max(0, Math.min(H - 1, st.y)) }
   const api = {
+    ...pc.api,
     hostname: async () => 'PC teste',
     displays: async () => [
       { sourceId: 'lab:0', displayId: '0', name: 'Tela 1', primary: true, width: W, height: H },
@@ -58,7 +61,7 @@ function fakeDesktop() {
       if (m.t === 'pos') { st.x = m.x * (W - 1); st.y = m.y * (H - 1) }
       else if (m.t === 'rel') { st.x += m.dx; st.y += m.dy; clamp() }
       else if (m.t === 'btn') {
-        if (m.d) st.down.add(m.b); else { st.down.delete(m.b); if (m.b === 0) st.clicks++; if (m.b === 1) st.right++ }
+        if (m.d) st.down.add(m.b); else { st.down.delete(m.b); if (m.b === 0) { st.clicks++; const on = st.x >= 120 && st.x <= 740 && st.y >= 120 && st.y <= 450; pc.st.emit({ t: 'edit', on, ...(on && { x: st.x / W, y: st.y / H, h: .03 }) }) }; if (m.b === 1) st.right++ }
         log(`btn ${m.b} ${m.d ? 'down' : 'up'}`)
       } else if (m.t === 'wheel') st.scroll += m.dy
       else if (m.t === 'text') st.text += m.s
@@ -72,7 +75,7 @@ function fakeDesktop() {
       } else log(m.t)
     },
   }
-  return { api, capture: async () => Object.assign(canvas.captureStream(30), { visorCursor: 'overlay' }), stop: () => clearInterval(timer), st }
+  return { api, capture: async () => Object.assign(canvas.captureStream(30), { visorCursor: 'overlay' }), stop: () => clearInterval(timer), st, pc: pc.st }
 }
 
 export default function RemoteLab() {
@@ -86,6 +89,7 @@ export default function RemoteLab() {
     hostRef.current = host
     window.__remoteHost = host
     window.__remoteDesk = desk?.st
+    window.__remotePc = desk?.pc
     window.__remoteBuses = buses
     host.start()
     return () => { host.stop(); desk?.stop() }

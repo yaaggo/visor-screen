@@ -16,6 +16,7 @@ import UpdateButton from './UpdateButton.jsx'
 import Tooltips from './Tooltips.jsx'
 import ProfilePhoto from './ProfilePhoto.jsx'
 import { remoteAllowed } from '../lib/remoteUsers.js'
+import { inbox } from '../lib/remote/inbox.js'
 import { lazyPart } from '../lib/lazyPart.js'
 
 // Partes pesadas fora do primeiro carregamento (o deck abre sem elas); pre-carregadas logo depois, entao abrir
@@ -107,6 +108,13 @@ function coverFlight(move, item) {
 export default function Shell({ profile, remoteHost }) {
   const { serverId, channelId, clips, join, remote } = useRoute()
   const showRemote = !serverId && remote && remoteAllowed(profile)
+  // Compartilharam algo com o Visor no Android: abre o controle remoto para escolher o PC.
+  useEffect(() => {
+    if (!remoteAllowed(profile)) return
+    const open = () => { if (inbox.peek()) location.hash = '#/remoto' }
+    open()
+    return inbox.subscribe(open)
+  }, [profile])
   const [servers, setServers] = useLive('servers', null, 'created_at', [])
   const [channels, setChannels] = useLive('channels', serverId ? ['server_id', serverId] : false, 'created_at', [serverId])
   const [collapsed, setCollapsed] = useState(false)

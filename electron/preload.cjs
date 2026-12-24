@@ -1,5 +1,5 @@
 // Ponte minima e segura entre o app web e o processo principal.
-const { contextBridge, ipcRenderer, sharedTexture } = require('electron')
+const { contextBridge, ipcRenderer, sharedTexture, webUtils } = require('electron')
 
 const canReceiveTexture = typeof sharedTexture?.setSharedTextureReceiver === 'function'
 if (canReceiveTexture) {
@@ -81,6 +81,16 @@ contextBridge.exposeInMainWorld('visor', {
     cursor: () => ipcRenderer.invoke('remote:cursor'),
     onCursor: (callback) => subscribe('remote:cursor-move', callback),
     input: (m) => ipcRenderer.send('remote:input', m),
+    // Janelas, programas, arquivos, som e energia (pc.cjs, files.cjs): { value } ou { error: 'texto curto' }.
+    pc: (name, args) => ipcRenderer.invoke('remote:pc', name, args),
+    macs: () => ipcRenderer.invoke('remote:macs'),
+    edit: (on) => ipcRenderer.send('remote:edit', !!on),
+    privacy: (on) => ipcRenderer.send('remote:privacy', !!on),
+    onEvent: (callback) => subscribe('remote:event', callback),
+    // Arquivos escolhidos aqui para o celular: janela de escolha, arrastados para o Visor ou "Enviar para" do Windows.
+    pick: () => ipcRenderer.invoke('remote:pick'),
+    describe: (files) => ipcRenderer.invoke('remote:describe', files.map((f) => webUtils.getPathForFile(f)).filter(Boolean)),
+    onSend: (callback) => subscribe('remote:send', callback),
     // Segundo plano (background.cjs): inicia com o Windows, bandeja, fechar so esconde, PC sem suspender.
     background: (on) => ipcRenderer.send('remote:background', !!on),
     attention: () => ipcRenderer.send('remote:attention'),

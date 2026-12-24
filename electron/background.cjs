@@ -2,11 +2,16 @@
 // Com "Permitir controle" ligado: o Visor inicia com o Windows escondido, fica no icone da bandeja, fechar a
 // janela so esconde (o renderer volta ao modo so-host e solta a sala) e o Windows nao suspende o PC.
 // O estado fica em userData/background.json para o processo principal saber na partida, antes do renderer.
-const { app, ipcMain, Menu, nativeImage, powerSaveBlocker, Tray } = require('electron')
+const { app, ipcMain, Menu, nativeImage, powerSaveBlocker, shell, Tray } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 
 const HIDDEN_ARG = '--hidden'
+const SEND_ARG = '--send'
+
+// Arquivos de "Enviar para > Celular": o Windows chama o Visor com os caminhos. O Chromium mistura os proprios
+// argumentos e muda a ordem, entao vale o que for caminho de verdade.
+const sentPaths = (argv) => (argv.includes(SEND_ARG) ? argv.slice(1).filter((a) => path.isAbsolute(a) && fs.existsSync(a)) : [])
 
 function setupBackground({ getWindow, iconPath, isDev }) {
   const file = path.join(app.getPath('userData'), 'background.json')
@@ -43,8 +48,20 @@ function setupBackground({ getWindow, iconPath, isDev }) {
     try { app.setLoginItemSettings({ openAtLogin: on, path: exe, args: [HIDDEN_ARG] }) } catch (err) { console.warn('[visor] login item:', err.message) }
   }
 
+  // Atalho no menu "Enviar para" do Explorador.
+  function sendTo(on) {
+    if (isDev || !app.isPackaged) return
+    const link = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'SendTo', 'Celular (Visor).lnk')
+    const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath
+    try {
+      if (on) shell.writeShortcutLink(link, 'create', { target: exe, args: SEND_ARG, description: 'Enviar para o celular', icon: exe, iconIndex: 0 })
+      else fs.rmSync(link, { force: true })
+    } catch (err) { console.warn('[visor] enviar para:', err.message) }
+  }
+
   function apply() {
     loginItem(enabled)
+    sendTo(enabled)
     if (enabled && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension')
     if (!enabled && blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null }
     if (enabled && !tray) {
@@ -88,4 +105,4 @@ function setupBackground({ getWindow, iconPath, isDev }) {
   }
 }
 
-module.exports = { setupBackground }
+module.exports = { setupBackground, sentPaths }

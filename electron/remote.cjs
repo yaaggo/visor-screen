@@ -4,9 +4,12 @@
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { existsSync } = require('node:fs')
+const { writeFile } = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { app, clipboard, ipcMain, Notification, powerSaveBlocker, screen } = require('electron')
+const { app, clipboard, dialog, ipcMain, Notification, powerMonitor, powerSaveBlocker, screen } = require('electron')
+const files = require('./files.cjs')
+const createPc = require('./pc.cjs')
 const { screenSources } = require('./screens.cjs')
 
 const exe = () =>
@@ -40,6 +43,10 @@ function registerRemote(getWin) {
   let session = null // { displayId, rect }
   let awake = null // powerSaveBlocker: monitor apagado nao gera quadros para a captura
 
+  let queries = new Map() // id -> resolve, das consultas ao helper
+  let nextQuery = 0
+  let ownText = null // ultimo texto que o celular pos na area de transferencia (nao volta para ele)
+
   const fromMain = (e) => e.sender === getWin()?.webContents && e.senderFrame === e.sender.mainFrame
 
   function helper() {
@@ -49,17 +56,26 @@ function registerRemote(getWin) {
       const c = spawn(exe(), [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
       child = c
       c.on('error', () => { if (child === c) child = null })
-      c.on('exit', () => { if (child === c) child = null })
+      c.on('exit', () => {
+        if (child !== c) return
+        child = null
+        for (const done of queries.values()) done(null)
+        queries.clear()
+      })
       c.stdin.on('error', () => {})
       // Cursor do PC (posicao fisica + forma), so quando muda: vai direto ao renderer, sem polling.
       createInterface({ input: c.stdout }).on('line', (line) => {
-        const [tag, px, py, shape] = line.split(' ')
-        if (tag !== 'c' || !session) return
-        const r = session.rect, w = getWin()
-        const n = (v) => Math.round(Math.max(-0.05, Math.min(1.05, v)) * 100000) / 100000
-        w?.webContents.send('remote:cursor-move', { x: n((Number(px) - r.x) / (r.width - 1)), y: n((Number(py) - r.y) / (r.height - 1)), k: shape || 'arrow' })
+        if (line[0] === 'r') return answered(line)
+        if (!session) return
+        if (line[0] !== 'c') return happened(line)
+        const [, px, py, shape] = line.split(' ')
+        const at = normal(Number(px), Number(py))
+        getWin()?.webContents.send('remote:cursor-move', { ...at, k: shape || 'arrow' })
       })
-      if (session) { const r = session.rect; c.stdin.write(`watch 1\nborder ${r.x} ${r.y} ${r.width} ${r.height}\n`) }
+      if (session) {
+        const r = session.rect
+        c.stdin.write(`watch 1\nevents 1\nedit ${session.edit ? 1 : 0}\nprivacy ${session.privacy ? 1 : 0}\nborder ${r.x} ${r.y} ${r.width} ${r.height}\n`)
+      }
     } catch {
       child = null
     }
@@ -67,6 +83,99 @@ function registerRemote(getWin) {
   }
 
   const write = (line) => { const c = helper(); if (c) c.stdin.write(line + '\n') }
+
+  // Ponto fisico da area de trabalho -> 0..1 na tela da sessao.
+  function normal(px, py) {
+    const r = session.rect, n = (v) => Math.round(Math.max(-0.05, Math.min(1.05, v)) * 100000) / 100000
+    return { x: n((px - r.x) / (r.width - 1)), y: n((py - r.y) / (r.height - 1)) }
+  }
+
+  // Consulta ao helper (pc.rs): devolve o JSON da resposta ou null.
+  function query(command) {
+    const id = String(++nextQuery)
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { queries.delete(id); resolve(null) }, 6000)
+      queries.set(id, (value) => { clearTimeout(timer); resolve(value) })
+      write(`q ${id} ${command}`)
+    })
+  }
+  function answered(line) {
+    const [, id] = line.split(' ', 2), done = queries.get(id)
+    queries.delete(id)
+    try { done?.(JSON.parse(line.slice(3 + id.length))) } catch { done?.(null) }
+  }
+  const emit = (event) => getWin()?.webContents.send('remote:event', event)
+
+  // Avisos do helper: estado do Windows, area de transferencia e campo de texto com o cursor.
+  function happened(line) {
+    const [tag, on, ...n] = line.split(' ')
+    if (tag === 's') emit({ t: 'state', state: on })
+    else if (tag === 'b' && on === '1') void readClip().then((clip) => { if (clip && !(clip.text && clip.text === ownText)) emit({ t: 'clip', ...clip }) })
+    else if (tag === 'e') {
+      const [x, y, w, h] = n.map(Number)
+      const inside = on === '1' && x + w >= session.rect.x && x <= session.rect.x + session.rect.width
+      emit({ t: 'edit', on: inside, ...(inside ? { ...normal(x + w / 2, y + h / 2), h: h / session.rect.height } : {}) })
+    }
+  }
+
+  // O que esta copiado no PC: texto, arquivos ou uma imagem.
+  async function readClip() {
+    const text = clipboard.readText().slice(0, 100000)
+    if (text) return { text }
+    const paths = (await query('getfiles')) ?? []
+    if (paths.length) return { files: paths.slice(0, 100) }
+    return clipboard.readImage().isEmpty() ? null : { image: true }
+  }
+  // Imagem copiada (ex.: Print Screen) vira um PNG na pasta compartilhada.
+  async function clipImage() {
+    const image = clipboard.readImage()
+    if (image.isEmpty()) throw files.fail('Nada copiado')
+    const d = new Date(), two = (v) => String(v).padStart(2, '0')
+    const name = `Captura ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.png`
+    const file = path.join(files.shared(), name)
+    await writeFile(file, image.toPNG())
+    return files.stat(file)
+  }
+
+  const pc = createPc({ exe, query, getRect: () => session.rect })
+  const battery = () => ({ onBattery: powerMonitor.isOnBatteryPower() })
+
+  // Tudo o que o celular pode pedir alem de mouse e teclado. So com uma sessao aberta.
+  const CALLS = {
+    windows: () => pc.windows(), shots: () => pc.shots(), win: (a) => pc.win(a),
+    apps: () => pc.apps(), icons: (a) => pc.appIcons(a.ids), launch: (a) => pc.launch(a.id), open: (a) => pc.open(a.text),
+    status: async () => ({ ...await pc.status(), ...battery() }), kill: (a) => pc.kill(a.name),
+    volume: (a) => pc.volume(a), media: (a) => pc.media(a), power: (a) => pc.power(a.op),
+    places: () => files.places(), list: (a) => files.list(a.path), recent: () => files.recent(), search: (a) => files.search(a.path, a.text),
+    thumbs: (a) => files.thumbs(a.paths), stat: (a) => files.stat(a.path), zip: (a) => files.zip(a.paths),
+    rename: (a) => files.rename(a.path, a.name), mkdir: (a) => files.mkdir(a.path, a.name), trash: (a) => files.trash(a.paths),
+    openfile: (a) => files.open(a.path), reveal: (a) => files.reveal(a.path),
+    put: (a) => files.receive(a), write: (a) => files.write(a.id, a.at, a.data), putdone: (a) => files.finish(a.id), putcancel: (a) => files.cancel(a.id),
+    read: (a) => files.read(a.path, a.at, a.length),
+    clip: async () => { const c = await readClip(); return c?.files ? { files: await files.outgoing(c.files) } : c },
+    clipfiles: async (a) => { for (const p of a.paths) await files.stat(p); return query('setfiles ' + a.paths.map((p) => path.normalize(p)).join('\t')) },
+    clipimage: () => clipImage(),
+    cancelall: () => { files.cleanZips(); return files.cancelAll() },
+  }
+  ipcMain.handle('remote:pc', async (e, name, args) => {
+    // Depois do fim da sessao so resta limpar o que ficou pela metade.
+    if (!fromMain(e) || !Object.hasOwn(CALLS, name) || (!session && name !== 'cancelall')) return { error: 'Sem sessão' }
+    try { return { value: await CALLS[name](args ?? {}) } } catch (err) {
+      if (!err?.shown) console.warn('[visor] remote', name, err?.message)
+      return { error: files.message(err) }
+    }
+  })
+  ipcMain.handle('remote:macs', (e) => (fromMain(e) ? pc.macs() : []))
+  ipcMain.on('remote:edit', (e, on) => { if (fromMain(e) && session) { session.edit = !!on; write('edit ' + (on ? 1 : 0)) } })
+  ipcMain.on('remote:privacy', (e, on) => { if (fromMain(e) && session) { session.privacy = !!on; write('privacy ' + (on ? 1 : 0)) } })
+
+  // ---------- do PC para o celular (escolha feita no PC: vale sem sessao, espera o celular conectar) ----------
+  ipcMain.handle('remote:pick', async (e) => {
+    if (!fromMain(e)) return []
+    const r = await dialog.showOpenDialog(getWin(), { title: 'Enviar para o celular', properties: ['openFile', 'multiSelections'] })
+    return r.canceled ? [] : files.outgoing(r.filePaths)
+  })
+  ipcMain.handle('remote:describe', (e, paths) => (fromMain(e) && Array.isArray(paths) ? files.outgoing(paths.filter((p) => typeof p === 'string')) : []))
 
   // Retangulo fisico da tela capturada. dipToScreenRect converte considerando a escala de cada monitor.
   function rectOf(displayId) {
@@ -85,7 +194,11 @@ function registerRemote(getWin) {
   function stop() {
     // O helper so existe durante a sessao: fechar o stdin solta tudo o que estiver apertado e encerra o processo.
     if (child) { try { child.stdin.end() } catch { /* fechado */ } child = null }
+    for (const done of queries.values()) done(null)
+    queries.clear()
+    pc.stop()
     session = null
+    ownText = null
     if (awake !== null) { powerSaveBlocker.stop(awake); awake = null }
   }
 
@@ -110,12 +223,14 @@ function registerRemote(getWin) {
     if (!opts) { stop(); return true }
     if (!available()) return false
     const fresh = !session
-    session = { displayId: '', rect: { x: 0, y: 0, width: 1, height: 1 } }
+    session = { displayId: '', rect: { x: 0, y: 0, width: 1, height: 1 }, edit: false, privacy: !fresh && session.privacy }
     aim(opts.displayId)
     if (awake === null) awake = powerSaveBlocker.start('prevent-display-sleep')
     // helper() ja nasce relatando o cursor quando ha sessao; numa reconexao, religar repete a posicao atual.
-    if (!fresh) write('watch 0')
+    if (!fresh) write('watch 0\nevents 0')
     write('watch 1')
+    // O helper precisa de um ciclo desligado (180 ms) para repetir o estado ao aparelho que voltou.
+    setTimeout(() => { if (session) write('events 1') }, fresh ? 0 : 400)
     if (fresh) write('wake')
     if (opts.device && Notification.isSupported())
       new Notification({ title: 'Controle remoto', body: `${String(opts.device).slice(0, 40)} conectado`, silent: false }).show()
@@ -139,7 +254,7 @@ function registerRemote(getWin) {
 
   ipcMain.handle('remote:clipboard', (e, text) => {
     if (!fromMain(e) || !session) return null
-    if (typeof text === 'string') { clipboard.writeText(text.slice(0, 100000)); return true }
+    if (typeof text === 'string') { ownText = text.slice(0, 100000); clipboard.writeText(ownText); return true }
     return clipboard.readText().slice(0, 100000)
   })
 
@@ -169,6 +284,14 @@ function registerRemote(getWin) {
     }
   })
 
+  // "Enviar para > Celular (Visor)" no Explorador (background.cjs): o renderer entrega ou espera o celular.
+  stop.send = async (paths) => {
+    const list = await files.outgoing(paths)
+    if (!list.length) return
+    getWin()?.webContents.send('remote:send', list)
+    if (!session && Notification.isSupported())
+      new Notification({ title: 'Visor', body: `${list.length === 1 ? list[0].name : list.length + ' arquivos'} · vai quando o celular conectar` }).show()
+  }
   return stop
 }
 

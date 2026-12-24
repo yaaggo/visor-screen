@@ -14,11 +14,17 @@
 //                    O controle desenha o cursor localmente (a captura vai sem ele): bem menos atraso.
 // Tambem solta tudo ao fechar o stdin. Nao injeta na area de trabalho segura (UAC, tela de bloqueio)
 // nem em janelas elevadas: limite do Windows (UIPI) para processos sem privilegio.
+//   privacy 1|0      cobre todos os monitores de preto para quem esta no PC; quem controla continua vendo
+//   events 1|0       relata "s", "b" (estado e area de transferencia; ver pc.rs); edit 1|0 relata o campo de texto ("e")
+//   q ID CMD ARGS    consulta respondida com "r ID JSON" (janelas, volume, midia, processos...; ver pc.rs)
+// `visor-input apps` lista os programas instalados e responde pelos icones.
 #[path = "../border.rs"]
 mod border;
+#[path = "../pc.rs"]
+mod pc;
 
 use std::collections::HashSet;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead};
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -64,10 +70,7 @@ fn watch_cursor() {
             let now = (info.ptScreenPos.x, info.ptScreenPos.y, shape);
             if now != last {
                 last = now;
-                let mut out = io::stdout().lock();
-                if writeln!(out, "c {} {} {}", now.0, now.1, now.2).and_then(|_| out.flush()).is_err() {
-                    return;
-                }
+                pc::say(&format!("c {} {} {}", now.0, now.1, now.2));
             }
         }
         thread::sleep(Duration::from_millis(4));
@@ -185,8 +188,13 @@ fn main() {
         // Coordenadas fisicas: o Electron converte com screen.dipToScreenRect antes de mandar.
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    if std::env::args().nth(1).as_deref() == Some("apps") {
+        return pc::apps();
+    }
     let mut state = State { keys: HashSet::new(), buttons: HashSet::new() };
+    let (queries, shots) = (pc::worker(), pc::worker()); // window pictures are slow: they have their own line
     thread::spawn(watch_cursor);
+    thread::spawn(pc::watch);
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -238,6 +246,13 @@ fn main() {
                 let _ = LockWorkStation();
             },
             "release" => release(&mut state),
+            "privacy" => border::cover(rest.trim() == "1"),
+            "events" => pc::EVENTS.store(rest.trim() == "1", Ordering::Relaxed),
+            "edit" => pc::EDIT.store(rest.trim() == "1", Ordering::Relaxed),
+            "q" => {
+                let line = if rest.contains(" shot ") { &shots } else { &queries };
+                let _ = line.send(rest.to_string());
+            }
             "watch" => WATCH.store(rest.trim() == "1", Ordering::Relaxed),
             _ => {}
         }

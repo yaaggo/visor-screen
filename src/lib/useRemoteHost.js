@@ -39,5 +39,8 @@ export function useRemoteHost(profile) {
     deny: () => ref.current?.deny(),
     forget: device => ref.current?.forget(device),
     end: () => ref.current?.end('bye', 'user'),
+    // Arquivos deste PC para o celular (ficam na fila ate ele conectar).
+    pick: async () => { const files = await window.visor.remote.pick(); if (files.length) ref.current?.sendFiles(files) },
+    drop: async (list) => { const files = await window.visor.remote.describe([...list]); if (files.length) ref.current?.sendFiles(files) },
   }
 }

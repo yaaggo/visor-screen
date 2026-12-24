@@ -3,8 +3,17 @@
 O dono da conta controla o próprio PC pelo celular, pelo navegador ou por outro PC. Liberado só para as contas em
 `src/lib/remoteUsers.js` **e** na RLS do tópico (`private.remote_topic_allowed()`, migração `20261208120000`): mude os dois.
 
-Código: `src/lib/remote/` (host = PC, client = quem controla), `src/components/Remote*.jsx`, `electron/remote.cjs`,
-`electron/background.cjs`, `electron/capture-rs/src/bin/visor-input.rs`.
+| Onde | O quê |
+|---|---|
+| `src/lib/remote/host.js`, `desk.js` | PC: sessão, captura; pedidos e arquivos do canal `data` |
+| `src/lib/remote/client.js`, `transfers.js` | quem controla: conexão, `rpc()`, fila de arquivos |
+| `transfer.js` | quadros, janela de envio (`Flow`) e mensagens em pedaços; lógica pura, testada |
+| `gestures.js`, `prefs.js`, `device.js`, `inbox.js` | gestos, ajustes do aparelho, ponte Android/navegador, "Compartilhar com o Visor" |
+| `src/components/RemoteSession.jsx` | tela da sessão: imagem, zoom, teclado, barra, avisos |
+| `RemotePanels.jsx`, `RemoteFiles.jsx`, `remoteUi.jsx` | painéis, arquivos e peças comuns (folha, linhas, menu) |
+| `electron/remote.cjs` | validação, helper, lista `CALLS` do que o celular pode pedir |
+| `electron/pc.cjs`, `files.cjs`, `background.cjs` | janelas/programas/energia; arquivos; bandeja e "Enviar para" |
+| `electron/capture-rs/src/bin/visor-input.rs`, `pc.rs`, `border.rs` | entrada; consultas ao Windows; borda e tela privada |
 
 ## Fluxo
 
@@ -17,8 +26,9 @@ Código: `src/lib/remote/` (host = PC, client = quem controla), `src/components/
    remota ficam em fila nos dois lados.** Sem a fila, todos os candidatos do celular se perdiam enquanto o PC listava as telas.
 5. `bye` leva o motivo: `timeout` e `error` permitem reconectar; `user` e `off` encerram.
 
-Dois DataChannels: `ctl` (confiável: cliques, teclas, texto, ajustes) e `move` (sem ordem nem retransmissão: posições e, na
-volta, o cursor do PC). Posições são numeradas (`i`) e as atrasadas são descartadas. O clique leva a própria posição.
+Três DataChannels: `ctl` (confiável: cliques, teclas, texto, ajustes), `move` (sem ordem nem retransmissão: posições e, na
+volta, o cursor do PC) e `data` (pedidos ao PC e arquivos). O PC anuncia `caps` no `info`; sem `desk` (versão antiga) a interface
+esconde o que depende dele, porque a web atualiza antes do PC. Posições são numeradas (`i`) e as atrasadas são descartadas. O clique leva a própria posição.
 
 ## Reconexão
 
@@ -28,6 +38,34 @@ volta, o cursor do PC). Posições são numeradas (`i`) e as atrasadas são desc
   socket na hora (o batimento normal levaria até 60 s) e a sessão continua ou reconecta.
 - Troca de rede (`online`, `connection change`) dispara a mesma verificação.
 - PC: 12 s sem sinal encerra. Outro aparelho só assume se a sessão atual tiver caído ou estiver pausada.
+
+## Pedidos ao PC
+
+`client.rpc(nome, args)` -> `Desk.answer` -> `window.visor.remote.pc` -> `CALLS` em `remote.cjs`. Um pedido novo entra em `CALLS` **e** no conjunto
+`CALLS` de `desk.js`. Só valem com sessão aberta; o erro volta como texto curto em pt-BR, pronto para mostrar.
+
+O helper responde consultas (`q ID CMD` -> `r ID JSON`) em threads próprias: uma resposta lenta não atrasa o mouse. Ele também avisa sozinho:
+`s ok|admin|secure` (janela de administrador ou UAC/bloqueio), `b` (área de transferência mudou; programas de senha que pedem
+sigilo são ignorados) e `e` (campo de texto em foco e onde está o cursor de texto).
+
+- Miniaturas de janela usam `PrintWindow`. O `desktopCapturer` esperava até 5 s por janela que não estava desenhando.
+- Ícones de programas são extraídos sob demanda: todos de uma vez levaram 37 s.
+- Trazer uma janela para a frente exige que o último evento de entrada seja do próprio processo: por isso o `SendInput` vazio.
+
+## Arquivos
+
+- Quadro: `[id u32][posição f64][bytes]`. Quem recebe grava e responde `ack` com o total gravado. A mesma `id` continua de onde parou depois de
+  uma queda; o PC guarda a parte por 10 min após o fim da sessão.
+- `Flow` limita o que está no ar pelo atraso das respostas. Com imagem na tela, tolera 90 ms a mais; com a folha de arquivos inteira o PC para
+  o vídeo e a banda fica para o envio. A confirmação (`ACK_EVERY`) precisa ser bem menor que a menor janela, senão os dois lados travam
+  esperando um pelo outro (aconteceu num emulador lento).
+- No PC, o arquivo cresce como `.visor-parte` e só ganha o nome no fim; nada é sobrescrito e apagar vai para a Lixeira. Destino padrão:
+  `Downloads\Visor`. Pastas saem como `.zip` (tar do Windows).
+- PC -> celular sem pedir: arrastar para o Visor, botão "Enviar ao celular" ou **Enviar para > Celular (Visor)** no Explorador. Sem
+  sessão, espera na memória até o celular conectar.
+- Android: grava por `MediaStore` em `Download/Visor`, em partes. `TransferService` mantém o app vivo com outro na frente.
+  "Compartilhar > Visor" abre o controle remoto e envia ao PC escolhido (link abre no navegador do PC).
+- Medido: ~6 MB/s com as duas pontas no mesmo processo, que é o teto do DataChannel do Chromium nessa condição.
 
 ## Imagem
 
@@ -46,9 +84,15 @@ volta, o cursor do PC). Posições são numeradas (`i`) e as atrasadas são desc
 stdin do `visor-input.exe`. O helper vive só durante a sessão; fechar o stdin solta teclas e botões e encerra o processo.
 Comandos: `pos rel btn wheel key text lock release watch border wake`.
 
-Gestos no celular: mover como touchpad ou toque direto; toque = clique; toque duplo e segurar = arrastar; segurar ou dois dedos =
-botão direito; dois dedos = rolagem com inércia; pinça = zoom; três dedos = mostrar ou esconder os controles. Fechar o
-teclado solta os modificadores.
+Gestos no celular: um dedo move (touchpad) ou clica onde toca (toque direto); toque duplo e segurar arrasta; segurar ou dois dedos
+= botão direito; dois dedos rolam com inércia; pinça = zoom. Três dedos como no touchpad do Windows: lados = Alt+Tab (o Alt fica
+apertado até soltar), cima = visão de tarefas, baixo = área de trabalho; toque = esconder os controles.
+
+Modificadores: um toque vale para a próxima tecla ou clique, dois travam. Fechar o teclado solta tudo. O teclado abre sozinho quando um
+toque dá foco a um campo de texto, aproxima a imagem do campo e fecha quando o foco sai.
+
+**Tela privada**: uma janela preta por cima de todos os monitores, com a mesma receita da borda, então quem controla continua vendo. Some
+quando a sessão acaba (o helper encerra).
 
 **Borda no PC**: quatro janelas Win32 finas (`border.rs`), atravessadas pelo clique e com `WDA_EXCLUDEFROMCAPTURE`, então não aparecem
 para quem controla. Não volte a usar uma janela transparente do Chromium: ela cobria a tela inteira e travava a captura.
@@ -60,14 +104,19 @@ Escondido, o App monta apenas login e host. A suspensão automática é bloquead
 
 ## Limites conhecidos
 
-- UAC, tela de bloqueio e janelas de administrador não recebem entrada (UIPI do Windows).
+- UAC, tela de bloqueio e janelas de administrador não recebem entrada (UIPI do Windows); o celular mostra um aviso. Resolver exigiria um
+  serviço do Windows instalado como administrador.
+- Reiniciar pelo celular: o Visor só volta depois de alguém entrar no Windows.
+- Ligar pela rede (Wake-on-LAN) só no app Android, na mesma rede e com o recurso ativo na placa e na BIOS.
+- Terminais e alguns programas não publicam o cursor de texto: ali o teclado é aberto à mão.
 - Sem TURN: duas redes com CGNAT podem não conectar (ver [transmissao.md](transmissao.md#rede)).
 - Suspender o PC à mão ou fechar a tampa derruba o acesso.
 
 ## Como testar
 
-`#/remoto-teste` simula o PC num canvas. No Electron, `#/remoto-teste?real` usa captura e entrada reais: não mande mouse nem
-teclado se o usuário estiver no computador. `node tests/browser/run.mjs remote` cobre pareamento, reconexão e canal caído.
+`#/remoto-teste` simula o PC num canvas (em tamanho de celular, mostra a interface de toque). No Electron, `#/remoto-teste?real` usa captura e entrada reais: não mande mouse nem
+teclado se o usuário estiver no computador. `node tests/browser/run.mjs remote` cobre pareamento, reconexão, canal caído, arquivos com queda no meio e gestos. O PC falso
+dos testes é `fakePc.js`. `VISOR_QA_LOG=1` mostra o console da página.
 O limite de rede do DevTools **não** afeta WebRTC; para simular banda, passe o tráfego por um relay UDP local que limite a taxa.
 
 Medido em 2026-12-22 no mesmo PC (loopback, tela real em movimento, 1080p60):

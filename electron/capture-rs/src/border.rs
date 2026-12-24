@@ -7,14 +7,14 @@ use std::{
     ptr::null_mut,
     sync::{
         Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread,
 };
 use windows::Win32::{
     Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM},
     Graphics::Gdi::{
-        AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC, CreateDIBSection,
+        AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BLACK_BRUSH, GetStockObject, HBRUSH, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC, CreateDIBSection,
         DIB_RGB_COLORS, DeleteDC, DeleteObject, SelectObject,
     },
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
@@ -30,16 +30,28 @@ const UPDATE: u32 = WM_APP + 1;
 
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static TARGET: Mutex<Option<Rect>> = Mutex::new(None);
+static COVER: AtomicBool = AtomicBool::new(false);
+
+/// Black over every monitor for whoever is at the PC. Same recipe as the border: click-through and excluded from
+/// capture, so the controller sees and uses the desktop below it.
+pub fn cover(on: bool) {
+    COVER.store(on, Ordering::Release);
+    refresh(on);
+}
 
 /// Shows the border around `rect` (physical pixels: x, y, width, height) or hides it.
 pub fn set(rect: Option<Rect>) {
     *TARGET.lock().unwrap() = rect;
+    refresh(rect.is_some());
+}
+
+fn refresh(needed: bool) {
     let id = THREAD.load(Ordering::Acquire);
     if id != 0 {
         unsafe {
             let _ = PostThreadMessageW(id, UPDATE, WPARAM(0), LPARAM(0));
         }
-    } else if rect.is_some() {
+    } else if needed {
         let (ready, wait) = std::sync::mpsc::channel();
         thread::spawn(move || run(ready));
         let _ = wait.recv();
@@ -69,6 +81,12 @@ unsafe fn show(strips: &mut Vec<HWND>) {
     for hwnd in strips.drain(..) {
         let _ = unsafe { DestroyWindow(hwnd) };
     }
+    if COVER.load(Ordering::Acquire) {
+        match unsafe { blackout() } {
+            Ok(hwnd) => strips.push(hwnd),
+            Err(err) => eprintln!("[visor-input] tela privada: {err}"),
+        }
+    }
     let Some(screen @ (x, y, w, h)) = *TARGET.lock().unwrap() else {
         return;
     };
@@ -85,6 +103,42 @@ unsafe fn show(strips: &mut Vec<HWND>) {
             Ok(hwnd) => strips.push(hwnd),
             Err(err) => eprintln!("[visor-input] borda: {err}"),
         }
+    }
+}
+
+unsafe fn blackout() -> Result<HWND> {
+    unsafe {
+        let instance = GetModuleHandleW(None)?.into();
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hInstance: instance,
+            lpszClassName: w!("VisorCover"),
+            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        let hwnd = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            w!("VisorCover"),
+            w!("Visor tela privada"),
+            WS_POPUP,
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            None,
+            None,
+            Some(instance),
+            None,
+        )?;
+        let ready = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA).and_then(|_| SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE));
+        if let Err(err) = ready {
+            // Without the exclusion the controller would see black too.
+            let _ = DestroyWindow(hwnd);
+            return Err(err);
+        }
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        Ok(hwnd)
     }
 }
 

@@ -50,6 +50,15 @@ export function deviceName() {
   return /Windows/.test(ua) ? 'Navegador Windows' : /Mac/.test(ua) ? 'Navegador Mac' : 'Navegador'
 }
 
+// PCs ja usados por este aparelho: aparecem na lista mesmo desligados (e podem ser ligados pela rede no app Android).
+const KNOWN_KEY = 'visor.remoteKnown'
+export const knownHosts = () => { try { return JSON.parse(localStorage.getItem(KNOWN_KEY)) || [] } catch { return [] } }
+const saveKnown = (list) => localStorage.setItem(KNOWN_KEY, JSON.stringify(list.slice(0, 8)))
+export function rememberHost({ hostId, name, macs }) {
+  if (hostId) saveKnown([{ hostId, name, macs: macs ?? [], seen: Date.now() }, ...knownHosts().filter((h) => h.hostId !== hostId)])
+}
+export const forgetHost = (hostId) => saveKnown(knownHosts().filter((h) => h.hostId !== hostId))
+
 // ---- lado do PC
 const TRUST_KEY = 'visor.remoteTrusted'
 export const readTrusted = () => { try { return JSON.parse(localStorage.getItem(TRUST_KEY)) || [] } catch { return [] } }

@@ -4,4 +4,5 @@
     <string name="title_activity_main">Visor</string>
     <string name="package_name">app.visor.mobile</string>
     <string name="custom_url_scheme">app.visor.mobile</string>
+    <string name="share_label">Enviar ao PC</string>
 </resources>

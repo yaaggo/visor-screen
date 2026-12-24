@@ -59,21 +59,22 @@ electron/
   main.cjs           janela, permissões, IPC; preload.cjs expõe window.visor
   capture.cjs        sessões do visor-capture.exe e texturas compartilhadas; screens.cjs = cache das telas
   audio.cjs          processos do visor-audio.exe
-  remote.cjs         entrada do controle remoto -> visor-input.exe; background.cjs = bandeja e início com o Windows
+  remote.cjs         controle remoto: visor-input.exe e pedidos do celular; pc.cjs = janelas, programas, energia; files.cjs = arquivos
+  background.cjs     bandeja, início com o Windows e "Enviar para"
   clips.cjs, mini.cjs, updates.cjs
-  capture-rs/        Rust: captura (capture.rs, gpu.rs), entrada (bin/visor-input.rs), borda (border.rs)
+  capture-rs/        Rust: captura (capture.rs, gpu.rs), entrada (bin/visor-input.rs), consultas ao Windows (pc.rs), borda e tela privada (border.rs)
   native/            C++: visor-audio.cpp
 src/lib/
   screen.js          ScreenRoom: presença, sinalização e conexões da sala; voice.js = malha de voz
   quality.js         presets, bitrates, SDP, codecs; adapt.js = degraus por banda; screenStats.js = getStats()
   sources.js, nativeCapture.js, appAudio.js, replay.js (+ replayWorker.js)
-  remote/            controle remoto: host.js (PC), client.js (quem controla), bus.js, shared.js, keys.js, render.js
+  remote/            controle remoto: host.js e desk.js (PC), client.js e transfers.js (quem controla), gestures.js, device.js (ponte Android)
   topics.js, presence.js, keepSession.js, session.js, liveRows.js   Realtime e sessão
   login.js, authLink.js, route.js, apkUpdate.js, ice.js, net.js
 src/components/
   Shell.jsx          navegação e call ativa; carrega as partes sob demanda (lib/lazyPart.js)
   ServerHub (deck), ServerBoard (tabuleiro), ScreenChannel + CardTable (mesa), SharePanel, Voice, MiniPlayer, ClipsPage
-  RemotePage (lista e aprovação), RemoteSession (tela de controle), Login + AccountSetup + authUi
+  RemotePage (lista e aprovação), RemoteSession (tela de controle), RemotePanels, RemoteFiles, Login + AccountSetup + authUi
   *Lab.jsx           páginas de teste
 supabase/            migrações, config.toml mínimo (só auth), modelos de e-mail
 android/             projeto Capacitor; MainActivity tem a ponte VisorNative

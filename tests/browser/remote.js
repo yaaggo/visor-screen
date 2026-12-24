@@ -1,7 +1,8 @@
 // Controle remoto de ponta a ponta: RemoteHost e RemoteClient reais, WebRTC em loopback, sinalizacao em memoria.
 (async () => {
-  const [{ RemoteHost }, { RemoteClient }, { createLocalBuses }] = await Promise.all([
-    import('/src/lib/remote/host.js'), import('/src/lib/remote/client.js'), import('/src/lib/remote/bus.js')])
+  const [{ RemoteHost }, { RemoteClient }, { createLocalBuses }, { createFakePc }, { bindGestures }] = await Promise.all([
+    import('/src/lib/remote/host.js'), import('/src/lib/remote/client.js'), import('/src/lib/remote/bus.js'),
+    import('/src/lib/remote/fakePc.js'), import('/src/lib/remote/gestures.js')])
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const until = async (what, test, ms = 12000) => {
     for (const end = performance.now() + ms; performance.now() < end; await wait(40)) if (await test()) return
@@ -13,7 +14,9 @@
   const ticker = setInterval(() => { g.fillStyle = `hsl(${performance.now() / 9} 60% 50%)`; g.fillRect(0, 0, 640, 360) }, 40)
   const inputs = []
   let captures = 0, sessions = 0, clip = ''
+  const pc = createFakePc()
   const api = {
+    ...pc.api,
     hostname: async () => 'PC', session: async (o) => { if (o) sessions++; return true }, display: async () => true,
     // Listar telas demora no PC de verdade: e nessa janela que os candidatos ICE do celular chegam.
     displays: async () => { await wait(400); return ['a', 'b'].map((id, i) => ({ sourceId: id, displayId: id, name: id, primary: !i, width: 640, height: 360 })) },
@@ -84,11 +87,69 @@
     await wait(1200)
     result.bytesKept = client.stats.bytes > bytes
 
+    // Arquivos: envio com a conexao caindo no meio continua de onde parou e chega igual.
+    await until('canal de arquivos', () => client.canCall)
+    const size = 12e6, movie = Uint8Array.from({ length: size }, (_, i) => (i * 17) ^ (i >> 9))
+    let reads = 0
+    pc.st.slow = 8
+    const sending = client.transfers.upload([{ name: 'video.mp4', size, read: async (at, n) => { reads += n; return movie.slice(at, at + n) } }])
+    await until('envio andando', () => client.transfers.items[0].at > 2e6)
+    host.session.pc.close()
+    await until('queda no envio', () => client.state === 'reconnecting')
+    pc.st.slow = 0
+    const [sentFile] = await sending
+    const stored = pc.st.tree.get(sentFile.remote.path).data
+    result.uploadResumed = reads < size * 1.7 && stored.length === size && stored.every((b, i) => b === movie[i])
+    // Do PC para o celular, com o video parado e sem perguntar; pedido que falha volta com o motivo.
+    await playing('voltar depois do envio')
+    const saved = []
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () { saved.push(this.download) }
+    client.setVideo(false)
+    await until('video parado', () => host.session.videoSender.getParameters().encodings[0].active === false)
+    pc.st.send([{ path: pc.home + '\\Videos\\clipe.mp4', name: 'clipe.mp4', size: 9_500_000 }])
+    await until('arquivo do PC', () => saved.length === 1)
+    HTMLAnchorElement.prototype.click = click
+    const down = client.transfers.items.at(-1), got = new Uint8Array(await down.result.blob.arrayBuffer()), real = pc.st.tree.get(down.path).data
+    result.downloadIntact = got.length === real.length && got.every((b, i) => b === real[i])
+    client.setVideo(true)
+    await playing('video de volta')
+    result.callError = await client.rpc('list', { path: 'C:\\nada' }).catch((e) => e.message) === 'Não encontrado'
+    result.bigAnswer = (await client.rpc('apps')).length > 50 && Object.keys(await client.rpc('shots')).length > 2
+    // Copiou no PC: chega aqui; o aviso de janela de administrador tambem.
+    pc.st.emit({ t: 'clip', text: 'copiado' })
+    await until('area automatica', () => client.clip?.text === 'copiado')
+    pc.st.emit({ t: 'state', state: 'admin' })
+    await until('estado do Windows', () => client.pcState === 'admin')
+
+    // Gestos: tres dedos para o lado seguram o Alt e andam um Tab por passo; ao soltar, o Alt sai.
+    const pad = Object.assign(document.createElement('div'), { style: 'position:fixed;inset:0' })
+    document.body.append(pad)
+    pad.setPointerCapture = () => {}
+    const cur = { x: .5, y: .5, known: true }
+    let taps = 0, chrome = 0
+    const off = bindGestures(pad, client, { live: () => true, mode: () => 'pad', overlay: () => true, cursor: () => cur, predict: (x, y) => Object.assign(cur, { x, y }), screenPx: () => ({ w: 640, h: 360 }), toNorm: () => ({ x: .5, y: .5 }), zoom: () => ({ s: 1, x: 0, y: 0 }), setZoom() {} },
+      { onTap: () => taps++, onChrome: () => chrome++, spent() {} })
+    const touch = (type, id, x, y) => pad.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y, bubbles: true }))
+    const keys = () => inputs.filter((m) => m.t === 'key').map((m) => m.vk.toString(16) + (m.d ? '+' : '-')).join(' ')
+    inputs.length = 0
+    for (const id of [1, 2, 3]) touch('pointerdown', id, 100 + id * 40, 300)
+    for (let step = 1; step <= 10; step++) for (const id of [1, 2, 3]) touch('pointermove', id, 100 + id * 40 + step * 20, 300)
+    for (const id of [1, 2, 3]) touch('pointerup', id, 0, 0)
+    await until('Alt solto', () => keys().endsWith('a4-'))
+    result.appSwitch = /^a4\+ 9\+ 9-( 9\+ 9-){1,3} a4-$/.test(keys())
+    for (const id of [1, 2, 3]) touch('pointerdown', id, 100 + id * 40, 300)
+    for (const id of [1, 2, 3]) touch('pointerup', id, 100 + id * 40, 300)
+    touch('pointerdown', 1, 50, 50); touch('pointerup', 1, 50, 50)
+    result.taps = taps === 1 && chrome === 1
+    off(); pad.remove()
+
     // A fonte morre (monitor desligado) e reabre; trocar de tela funciona.
     const stream = host.session.stream
     stream.getVideoTracks()[0].dispatchEvent(new Event('ended'))
     await until('reabrir captura', () => host.session.stream !== stream)
     await playing('reabrir captura')
+    inputs.length = 0
     client.setScreen('b')
     await until('trocar tela', () => client.info?.screen === 'b')
     await playing('trocar tela')

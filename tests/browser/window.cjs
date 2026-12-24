@@ -151,9 +151,10 @@ async function run() {
     await win.loadURL(base + '#/mesa-teste')
     const remote = await read(await fs.readFile(path.join(__dirname, 'remote.js'), 'utf8'))
     for (const [check, ok] of Object.entries(remote)) assert.ok(ok, 'Controle remoto: ' + check + ' ' + JSON.stringify(remote))
-    console.log('OK – controle remoto: ICE, ordem dos comandos, pausa, reconexão e troca de tela')
+    console.log('OK – controle remoto: ICE, ordem dos comandos, pausa, reconexão, arquivos, gestos e troca de tela')
   }
 
+  if (process.env.VISOR_QA_LOG) win.webContents.on('console-message', (e) => console.log('[pagina]', e.message))
   const only = process.env.VISOR_QA_PART
   if (only && !parts[only]) throw new Error('Parte desconhecida: ' + only + ' (' + Object.keys(parts).join(', ') + ')')
   for (const [name, part] of Object.entries(parts)) if (!only || only === name) await part()
