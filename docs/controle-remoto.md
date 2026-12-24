@@ -38,7 +38,9 @@ esconde o que depende dele, porque a web atualiza antes do PC. Posições são n
 - Celular em segundo plano: manda `pause`, o PC para o vídeo e guarda a sessão por 10 min. Ao voltar, `wakeRealtime()` testa o
   socket na hora (o batimento normal levaria até 60 s) e a sessão continua ou reconecta.
 - Troca de rede (`online`, `connection change`) dispara a mesma verificação.
-- PC: 12 s sem sinal encerra. Outro aparelho só assume se a sessão atual tiver caído ou estiver pausada.
+- PC: 12 s sem sinal encerra. App fechado (pausado **e** com a conexão caída): 30 s; a página avisa ao fechar (`pagehide`) quando dá tempo.
+- O aparelho da sessão sempre pode entrar de novo: a lista nunca desativa um PC por estar "em uso", quem decide é o PC. Outro aparelho
+  aprovado entra direto se a sessão atual tiver caído ou estiver pausada; senão, vê "Usar aqui" (`take`) e assume.
 
 ## Pedidos ao PC
 

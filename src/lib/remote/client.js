@@ -89,6 +89,8 @@ export class RemoteClient {
     this.bus.handlers.add(this.onMsg)
     this.bus.statuses.add(this.onStatus)
     this.onVisible = () => (document.visibilityState === 'visible' ? this.resume() : this.suspend())
+    // Pagina ou app fechando: sem isto o PC guardaria a sessao, achando que so mudou de app.
+    this.onLeave = (e) => { if (!e.persisted && this.ctl) { this.sendPlain({ t: 'bye' }); this.send('bye', { sid: this.sid }) } }
     this.onNetwork = () => {
       this.bus?.wake()
       if (this.pc && this.state === 'live' && this.pc.connectionState !== 'connected') this.drop()
@@ -96,6 +98,7 @@ export class RemoteClient {
     }
     document.addEventListener('visibilitychange', this.onVisible)
     addEventListener('online', this.onNetwork)
+    addEventListener('pagehide', this.onLeave)
     navigator.connection?.addEventListener?.('change', this.onNetwork)
     this.onSync(this.bus.state())
   }
@@ -106,6 +109,7 @@ export class RemoteClient {
     if (!this.bus) return
     document.removeEventListener('visibilitychange', this.onVisible)
     removeEventListener('online', this.onNetwork)
+    removeEventListener('pagehide', this.onLeave)
     navigator.connection?.removeEventListener?.('change', this.onNetwork)
     this.bus.syncs.delete(this.onSync)
     this.bus.handlers.delete(this.onMsg)
@@ -138,8 +142,13 @@ export class RemoteClient {
     this.quality = opts.quality ?? defaultQuality()
     this.screen = opts.screen ?? null
     this.videoHidden = !!opts.filesOnly
+    this.take = !!opts.take
+    this.lastTry = { host, opts }
     this.ask()
   }
+
+  // Outro aparelho esta usando o PC: entra no lugar dele.
+  takeOver() { const { host, opts } = this.lastTry; this.connect(host, { ...opts, take: true }) }
 
   // Pede acesso e repete ate o PC responder: a primeira mensagem pode sair por um socket ainda reconectando.
   // Vai para '*' (o hostId filtra): a instancia do PC muda quando o Visor reinicia.
@@ -154,7 +163,7 @@ export class RemoteClient {
       if (tries === HELLO_TRIES) return this.fail()
       if (tries === 1) this.bus?.wake()
       tries++
-      this.bus?.send('*', 'hello', { hostId: this.target.hostId, sid, device: this.me.id, token: this.me.token, name: this.me.name })
+      this.bus?.send('*', 'hello', { hostId: this.target.hostId, sid, device: this.me.id, token: this.me.token, name: this.me.name, ...(this.take && { take: true }) })
       this.timer = setTimeout(hello, HELLO_EVERY_MS)
     }
     hello()
@@ -272,7 +281,7 @@ export class RemoteClient {
         clearTimeout(this.timer)
         this.liveSid = sid
         this.stream = stream
-        this.resuming = false
+        this.resuming = this.take = false
         this.tries = 0
         this.set('live')
       } else if (state === 'failed') this.drop()

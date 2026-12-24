@@ -1,5 +1,5 @@
 // Sinalizacao do controle remoto: canal Realtime privado `remote:<uid>` (RLS: so a propria conta liberada).
-//   presenca: o PC publica { role:'host', hostId, name, screens, busy, at }; quem controla so le
+//   presenca: o PC publica { role:'host', hostId, name, screens, busy, by (aparelho em sessao), at }; quem controla so le
 //   broadcast 'rc' { from, to, type, hostId, sid, ... }; to = instancia do app ou '*' (o hostId filtra)
 import { acquireTopic, wakeRealtime } from '../topics.js'
 import { endpointId, presencePublisher } from '../presence.js'

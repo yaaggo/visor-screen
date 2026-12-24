@@ -190,8 +190,46 @@
     client.connect(client.hosts[0], { quality: 'dados' })
     await playing('entrar de novo')
     result.sessions = sessions
+
+    // App fechado no meio da sessao (processo morto, sem despedida): o PC solta sozinho em pouco tempo, e abrir o app de
+    // novo entra na hora, com a lista clicavel. fora() = o que sobra quando o Android mata a pagina.
+    const { mountRemotePage } = await import('/tests/browser/remotePage.jsx')
+    const vanish = () => { const { pc } = client; client.suspend(); pc.onconnectionstatechange = null; client.ctl.onclose = null; client.pc = client.ctl = client.move = client.data = null; clearInterval(client.beat); clearInterval(client.statsTimer); client.state = 'idle'; return pc }
+    const dead = vanish()
+    await until('pausa', () => host.session.paused)
+    dead.close()
+    const { box, unmount } = mountRemotePage(buses.client)
+    await until('lista', () => box.querySelector('.rc-host'))
+    result.reopenable = host.session !== null && !box.querySelector('.rc-host').disabled && !box.querySelector('.rc-host-side').disabled
+    box.querySelector('.rc-host').click()
+    await until('entrar depois de fechar o app', () => window.__remote?.state === 'live')
+    window.__remote.stop()
+    unmount()
+    await until('PC livre ao sair', () => !host.session)
+
+    // Outro aparelho aprovado: com a sessao em uso, avisa e pode assumir; quem estava recebe o fim.
+    client.connect(client.hosts[0], { quality: 'dados' })
+    await playing('primeiro aparelho')
+    const mine = client.me
+    localStorage.setItem('visor.remoteTrusted', JSON.stringify([...JSON.parse(localStorage.getItem('visor.remoteTrusted')), { device: 'outro', name: 'Outro', hash: JSON.parse(localStorage.getItem('visor.remoteTrusted'))[0].hash }]))
+    const other = new RemoteClient({ uid: 'qa', bus: buses.client, onChange() {} })
+    other.me = { ...mine, id: 'outro' }
+    other.start()
+    other.connect(other.hosts[0], { quality: 'dados' })
+    await until('em uso', () => other.state === 'busy')
+    other.takeOver()
+    await until('assumir', () => other.state === 'live')
+    await until('avisar o primeiro', () => client.state === 'lost')
+    // Sumiu de vez, pausado: o PC nao espera os 10 minutos de quem so trocou de app.
+    await until('PC ver a conexao', () => host.session.connected)
+    host.session.paused = true
+    host.session.downAt = Date.now() - 60000
+    host.session.connected = false
+    await until('soltar a sessao morta', () => !host.session, 4000)
+    other.stop()
     return result
   } finally {
+    window.__remote?.stop?.()
     RTCPeerConnection.prototype.addIceCandidate = add
     client.stop(); host.stop()
     clearInterval(ticker)

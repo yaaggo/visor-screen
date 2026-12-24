@@ -49,7 +49,7 @@ export default function RemotePage({ profile, host, onBack, bus = null }) {
   const client = clientRef.current
   const inSession = ['connecting', 'live', 'reconnecting'].includes(c.state)
   const asking = ['asking', 'pending'].includes(c.state)
-  const notice = { denied: 'Recusado no PC', busy: 'PC em uso', lost: 'Conexão encerrada', failed: 'Sem conexão' }[c.state]
+  const notice = { denied: 'Recusado no PC', busy: 'Em uso em outro aparelho', lost: 'Conexão encerrada', failed: 'Sem conexão' }[c.state]
 
   return <section className="server-hub remote-hub" aria-label="Controle remoto">
     <header className="hub-titlebar rc-bar">
@@ -72,13 +72,13 @@ export default function RemotePage({ profile, host, onBack, bus = null }) {
         <span className="rc-label">Computadores</span>
         {c.hosts.length + away.length ? <ul className="rc-hosts">
           {c.hosts.map((h, i) => <li key={h.key} style={{ '--i': i }}>
-            <button className="rc-host" disabled={h.busy && c.target?.hostId !== h.hostId || asking}
+            <button className="rc-host" disabled={asking}
               onClick={() => client.connect(h, { quality: q, filesOnly: !!shared?.files.length && known.some((k) => k.hostId === h.hostId) })}>
               <span className="rc-host-icon"><Monitor size={20} strokeWidth={1.6}/></span>
-              <span className="rc-host-text"><b>{h.name}</b><small>{h.busy ? 'em uso' : `${h.screens?.length || 1} ${h.screens?.length > 1 ? 'telas' : 'tela'}`}</small></span>
+              <span className="rc-host-text"><b>{h.name}</b><small>{h.busy ? (h.by && h.by === client?.me.id ? 'sessão aberta neste aparelho' : 'em uso') : `${h.screens?.length || 1} ${h.screens?.length > 1 ? 'telas' : 'tela'}`}</small></span>
               <span className="rc-host-go"><ArrowRight size={17}/></span>
             </button>
-            {known.some((k) => k.hostId === h.hostId) && <button className="rc-host-side" aria-label={'Arquivos de ' + h.name} data-tip="Só arquivos" disabled={h.busy || asking}
+            {known.some((k) => k.hostId === h.hostId) && <button className="rc-host-side" aria-label={'Arquivos de ' + h.name} data-tip="Só arquivos" disabled={asking}
               onClick={() => client.connect(h, { quality: q, filesOnly: true })}><FolderOpen size={19}/></button>}
           </li>)}
           {away.map((h, i) => <li key={h.hostId} className="is-away" style={{ '--i': c.hosts.length + i }}>
@@ -107,7 +107,10 @@ export default function RemotePage({ profile, host, onBack, bus = null }) {
         {c.state === 'asking' && <><Seeker size={48}/><span>{c.target?.name}</span></>}
         {c.state === 'pending' && <><ShieldCheck size={22}/><span>Aprove no PC</span><b className="rc-code mono">{c.code}</b></>}
         {notice && <><X size={22}/><span>{notice}</span></>}
-        <button className="rc-ask-close" onClick={() => client.disconnect()}>{notice ? 'Ok' : 'Cancelar'}</button>
+        {c.state === 'busy' ? <div className="rc-ask-row">
+          <button className="rc-ask-close" onClick={() => client.disconnect()}>Agora não</button>
+          <button className="rc-ask-close rc-primary" onClick={() => client.takeOver()}>Usar aqui</button>
+        </div> : <button className="rc-ask-close" onClick={() => client.disconnect()}>{notice ? 'Ok' : 'Cancelar'}</button>}
       </div>
     </div>, document.body)}
 

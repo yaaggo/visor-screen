@@ -21,6 +21,7 @@ const loadIce = createIceLoader(`${API_BASE}/api/turn`)
 const BEAT_MS = 12000           // sem sinal de quem controla (manda a cada 2 s)
 const CONNECT_MS = 25000        // do aceite ate conectar
 const PAUSED_MS = 10 * 60000    // celular em segundo plano: video parado, sessao guardada
+const GONE_MS = 30000           // pausado e com a conexao caida: o app foi fechado, nao so escondido
 const MAX_INPUT = 300_000       // caracteres por mensagem (a area de transferencia e a maior)
 const SWEEP_MS = 10 * 60000     // arquivo pela metade depois do fim da sessao: tempo para reconectar e continuar
 const MAX_CLIP = 60_000         // cabe numa mensagem do DataChannel (256 KB) mesmo com acentos e emoji
@@ -78,7 +79,7 @@ export class RemoteHost {
 
   meta() {
     return {
-      role: 'host', hostId: this.id, name: this.name, at: this.startedAt, busy: !!this.session,
+      role: 'host', hostId: this.id, name: this.name, at: this.startedAt, busy: !!this.session, by: this.session?.device,
       screens: this.screens.map(({ sourceId, name, primary, width, height, x, y }) => ({ sourceId, name, primary, width, height, x, y })),
     }
   }
@@ -129,7 +130,7 @@ export class RemoteHost {
     const known = trusted.find((t) => t.device === device && t.hash === hash)
     const s = this.session
     // Outro aparelho so entra se a sessao atual nao estiver em uso de verdade (caiu ou esta em segundo plano).
-    if (s && s.device !== device && (!known || (s.connected && !s.paused))) return this.reply(p.from, 'busy', { sid })
+    if (s && s.device !== device && (!known || (s.connected && !s.paused && p.take !== true))) return this.reply(p.from, 'busy', { sid })
     if (known) {
       writeTrusted(trusted.map((t) => (t === known ? { ...t, name, last: Date.now() } : t)))
       return this.accept({ from: p.from, sid, device, name })
@@ -181,6 +182,8 @@ export class RemoteHost {
     if (old) {
       // O mesmo aparelho reconectando (trocou de rede, voltou do bloqueio): a captura, o som e a tela continuam.
       const keep = old.device === device
+      // Outro aparelho assumiu: quem estava fica sabendo, e a tela privada dele nao vale para o novo.
+      if (!keep) { this.reply(old.from, 'bye', { sid: old.sid, reason: 'user' }); this.api.session(null) }
       if (keep) Object.assign(s, { stream: old.stream, screen: old.screen, sourceId: old.sourceId, displayId: old.displayId, mixer: old.mixer, audio: old.audio, quality: old.quality, estimate: old.estimate, privacy: old.privacy, resumed: true })
       this.release(old, keep)
     }
@@ -243,6 +246,7 @@ export class RemoteHost {
       if (!alive()) return
       // Queda: a sessao espera a reconexao ate o fim do batimento (tick), com a captura pronta.
       s.connected = pc.connectionState === 'connected'
+      if (s.connected) s.downAt = null; else s.downAt ??= Date.now()
       if (s.connected) s.lastBeat = Date.now()
       this.emit()
     }
@@ -426,7 +430,7 @@ export class RemoteHost {
     if (this.session !== s) return
     const now = Date.now()
     const limit = !s.connected && now - s.since < CONNECT_MS ? CONNECT_MS : s.paused ? PAUSED_MS : BEAT_MS
-    if (now - s.lastBeat > limit) return this.end('bye', 'timeout')
+    if (now - s.lastBeat > limit || (s.paused && s.downAt && now - s.downAt > GONE_MS)) return this.end('bye', 'timeout')
     if (!s.connected || s.paused || s.hidden || s.sampling) return
     // O canal do cursor perde pacotes: repete a posicao parada para quem controla nunca ficar com uma errada.
     if (s.cursor && performance.now() - (s.cursorAt ?? 0) > 900) this.queueCursor(s, s.cursor)
@@ -493,6 +497,7 @@ export class RemoteHost {
         for (const vk of [...vks].reverse()) input({ t: 'key', vk, d: 0 })
         return
       }
+      case 'bye': return this.end() // pagina fechada
       case 'pause': {
         s.paused = !!m.on
         if (s.paused) input({ t: 'release' })
