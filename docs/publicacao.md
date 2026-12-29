@@ -1,6 +1,6 @@
 # Publicação
 
-GitHub `yaaggo/visor-screen` (privado). Push em `main` publica a web na Vercel (projeto `visor-screen`); outra branch gera prévia.
+GitHub `yaaggo/visor-screen` (público). Push em `main` publica a web na Vercel (projeto `visor-screen`); outra branch gera prévia.
 
 ## Versão nova
 
