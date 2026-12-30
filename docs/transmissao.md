@@ -40,8 +40,14 @@ sugerido é 80% do upload medido dividido pelos espectadores.
 
 ### Rede
 
-`api/turn.js` devolve só STUN enquanto `CLOUDFLARE_TURN_KEY_ID` e `CLOUDFLARE_TURN_API_TOKEN` não existirem na Vercel. Sem TURN, CGNAT dos
-dois lados pode impedir a conexão. Antes de pensar em TURN, confira se os dois lados têm IPv6: já resolveu um caso real.
+A conexão é direta sempre que dá. O CGNAT do provedor às vezes usa uma porta por destino (NAT simétrico) e às vezes não, sem o IP mudar:
+a mesma dupla conecta num dia e falha no outro. Só um retransmissor (TURN) resolve isso; IPv6 dos dois lados também, quando existe.
+
+- `api/turn.js` lê da Vercel `TURN_URLS`, `TURN_USERNAME` e `TURN_CREDENTIAL` (principal) e os mesmos nomes com `TURN2_` (reserva). Sem
+  eles, só STUN. Cloudflare continua aceita, mas pede cartão, e o dono não quer cartão em serviço nenhum.
+- O retransmissor só sai para quem manda um login válido: o endereço é público e a cota é do projeto. Toda conexão usa `lib/turn.js`.
+- Pelo retransmissor cada espectador tem teto de 6 Mb/s (`RELAY_BITRATE`, ~2,7 GB por hora). A rota aparece no diagnóstico como `TURN`.
+- Apps até 1.30.1 não mandam o login e seguem só com conexão direta.
 
 ### Diagnóstico
 

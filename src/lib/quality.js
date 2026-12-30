@@ -107,6 +107,10 @@ export function mungeRemote(sdp, { start, min = 100_000, max = MAX_BITRATE, audi
 // Transmissao da sala. Computador: comeca no bitrate escolhido, com piso para a GPU carregada nao derrubar a imagem.
 // Celular: rede movel nao sustenta esse piso (o envio insistiria acima da banda e so acumularia atraso e perda).
 export const MOBILE_BITRATE = 10_000_000
+// Pelo retransmissor (TURN) o video gasta a cota mensal gratuita: ~2,7 GB por hora e por espectador neste teto.
+export const RELAY_BITRATE = 6_000_000
+export const viewerBitrate = (bitrate, { adapter, relay }) => Math.min(bitrate, adapter ? MOBILE_BITRATE : Infinity, relay ? RELAY_BITRATE : Infinity)
+
 export function mungeAnswer(sdp, bitrate, mobile = false) {
   if (mobile) return mungeRemote(sdp, { start: Math.min(bitrate, 3_000_000), max: MOBILE_BITRATE })
   const start = Math.min(bitrate, MAX_BITRATE)

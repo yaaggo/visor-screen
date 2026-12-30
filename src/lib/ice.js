@@ -1,7 +1,8 @@
 const STUN = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }]
 const RETRY_MS = 5000
 
-export function createIceLoader(url) {
+// getToken: login de quem pede (opcional). Sem ele o servidor so devolve STUN.
+export function createIceLoader(url, getToken) {
   let servers = STUN
   let expiresAt = 0
   let refreshAt = 0
@@ -11,7 +12,9 @@ export function createIceLoader(url) {
     const start = Date.now()
     let fallback = STUN
     try {
-      const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(4000) })
+      const token = getToken && await Promise.race([getToken().catch(() => null), new Promise(resolve => setTimeout(resolve, 3000))])
+      const headers = token ? { Authorization: `Bearer ${token}` } : undefined
+      const response = await fetch(url, { cache: 'no-store', headers, signal: AbortSignal.timeout(6000) })
       if (!response.ok) throw new Error('ICE unavailable')
       const { iceServers, ttl } = await response.json()
       const valid = Array.isArray(iceServers) ? iceServers.filter(server =>

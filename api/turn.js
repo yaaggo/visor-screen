@@ -1,26 +1,54 @@
-// Vercel Function: devolve iceServers. Com CLOUDFLARE_TURN_KEY_ID + CLOUDFLARE_TURN_API_TOKEN
-// gera credenciais TURN de curta duracao; sem elas, devolve so STUN.
-const STUN = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }]
+// Vercel Function: servidores ICE. STUN para todos; os retransmissores (TURN) so para quem esta logado, porque a cota
+// e do dono do projeto e este endereco e publico.
+//   TURN_URLS, TURN_USERNAME, TURN_CREDENTIAL     retransmissor principal (URLs separadas por virgula)
+//   TURN2_URLS, TURN2_USERNAME, TURN2_CREDENTIAL  reserva opcional, de outro servico
+//   CLOUDFLARE_TURN_KEY_ID, CLOUDFLARE_TURN_API_TOKEN  alternativa com credenciais temporarias
+const STUN = { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }
 const TTL = 86400
+const HEADERS = {
+  'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Max-Age': '86400',
+}
+const reply = (body) => new Response(JSON.stringify(body), { headers: HEADERS })
 
-export async function GET() {
-  const keyId = process.env.CLOUDFLARE_TURN_KEY_ID
-  const token = process.env.CLOUDFLARE_TURN_API_TOKEN
-  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }
-
-  if (!keyId || !token) return new Response(JSON.stringify({ iceServers: STUN }), { headers })
-
+async function signedIn(request) {
+  const authorization = request.headers.get('authorization')
+  const { VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLISHABLE_KEY: apikey } = process.env
+  if (!/^Bearer \S+$/.test(authorization ?? '') || !url || !apikey) return false
   try {
-    const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${keyId}/credentials/generate-ice-servers`, {
+    const r = await fetch(`${url}/auth/v1/user`, { headers: { apikey, Authorization: authorization }, signal: AbortSignal.timeout(3000) })
+    return r.ok
+  } catch { return false }
+}
+
+function fixed(prefix) {
+  const urls = (process.env[`${prefix}_URLS`] ?? '').split(',').map((u) => u.trim()).filter((u) => /^turns?:/i.test(u))
+  const username = process.env[`${prefix}_USERNAME`]?.trim()
+  const credential = process.env[`${prefix}_CREDENTIAL`]?.trim()
+  return urls.length && username && credential ? [{ urls, username, credential }] : []
+}
+
+async function cloudflare() {
+  const { CLOUDFLARE_TURN_KEY_ID: id, CLOUDFLARE_TURN_API_TOKEN: token } = process.env
+  if (!id || !token) return []
+  try {
+    const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${id}/credentials/generate-ice-servers`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ ttl: TTL }),
+      signal: AbortSignal.timeout(3000),
     })
-    if (!r.ok) throw new Error(String(r.status))
-    const data = await r.json()
-    const turn = Array.isArray(data.iceServers) ? data.iceServers : [data.iceServers]
-    return new Response(JSON.stringify({ iceServers: [...STUN, ...turn], ttl: TTL }), { headers })
-  } catch {
-    return new Response(JSON.stringify({ iceServers: STUN }), { headers })
-  }
+    return r.ok ? [(await r.json()).iceServers].flat() : []
+  } catch { return [] }
+}
+
+export function OPTIONS() { return new Response(null, { status: 204, headers: HEADERS }) }
+
+export async function GET(request) {
+  if (!await signedIn(request)) return reply({ iceServers: [STUN] })
+  return reply({ iceServers: [STUN, ...fixed('TURN'), ...fixed('TURN2'), ...await cloudflare()], ttl: TTL })
 }

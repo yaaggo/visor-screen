@@ -130,7 +130,7 @@ Escondido, o App monta apenas login e host. A suspensão automática é bloquead
 - Reiniciar pelo celular: o Visor só volta depois de alguém entrar no Windows.
 - Ligar pela rede (Wake-on-LAN) só no app Android, na mesma rede e com o recurso ativo na placa e na BIOS.
 - Terminais e alguns programas não publicam o cursor de texto: ali o teclado é aberto à mão.
-- Sem TURN: duas redes com CGNAT podem não conectar (ver [transmissao.md](transmissao.md#rede)).
+- Sem TURN configurado na Vercel: duas redes com CGNAT podem não conectar (ver [transmissao.md](transmissao.md#rede)).
 - Suspender o PC à mão ou fechar a tampa derruba o acesso.
 
 ## Como testar

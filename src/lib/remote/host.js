@@ -5,8 +5,7 @@
 //   'ctl'  (confiavel, em ordem): cliques, teclas, texto, roda, ajustes
 //   'data' (confiavel): pedidos ao PC e arquivos (desk.js)
 //   'move' (sem retransmissao, sem ordem): posicoes do mouse e, na volta, o cursor do PC
-import { createIceLoader } from '../ice.js'
-import { API_BASE } from '../env.js'
+import { loadIce } from '../turn.js'
 import { mungeRemote, preferCodecs } from '../quality.js'
 import { readOutboundVideo } from '../screenStats.js'
 import { AppAudioMixer } from '../appAudio.js'
@@ -17,7 +16,6 @@ import { Desk } from './desk.js'
 import { sendJson } from './transfer.js'
 import { hostId, quality, readTrusted, sha256, writeTrusted } from './shared.js'
 
-const loadIce = createIceLoader(`${API_BASE}/api/turn`)
 const BEAT_MS = 12000           // sem sinal de quem controla (manda a cada 2 s)
 const CONNECT_MS = 25000        // do aceite ate conectar
 const PAUSED_MS = 10 * 60000    // celular em segundo plano: video parado, sessao guardada

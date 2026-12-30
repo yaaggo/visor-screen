@@ -1,15 +1,12 @@
 // Sala de tela: presenca + sinalizacao WebRTC via Supabase Realtime (broadcast).
 // Topologia: malha 1 -> N. Quem transmite abre um RTCPeerConnection por espectador.
 // Fluxo: espectador envia `request` -> transmissor responde `offer` -> espectador `answer` -> `ice` dos dois lados.
-import { MOBILE_BITRATE, getPreset, mungeAnswer, preferCodecs, tuneSender, tuneSide, videoConstraints } from './quality.js'
+import { MOBILE_BITRATE, getPreset, mungeAnswer, preferCodecs, tuneSender, tuneSide, videoConstraints, viewerBitrate } from './quality.js'
 import { Adapter } from './adapt.js'
 import { deviceKind, presencePublisher } from './presence.js'
-import { API_BASE } from './env.js'
-import { createIceLoader } from './ice.js'
+import { loadIce } from './turn.js'
 import { readInboundVideo, readOutboundVideo } from './screenStats.js'
 import { VoiceMesh } from './voice.js'
-
-const loadIce = createIceLoader(`${API_BASE}/api/turn`)
 
 const uid = () => Math.random().toString(36).slice(2, 10)
 const GONE_MS = 15000
@@ -341,7 +338,8 @@ export class ScreenRoom {
     const t = pc.slots
     if (!t) return
     // Celular assistindo: teto proprio e degrau conforme a banda dele (adaptMobile), sem mexer nos outros espectadores.
-    const bitrate = pc.adapter ? Math.min(this.bitrate, MOBILE_BITRATE) : this.bitrate
+    // Quem so conecta pelo retransmissor tambem tem teto, para poupar a cota.
+    const bitrate = viewerBitrate(this.bitrate, pc)
     if (t.screen.track) await tuneSender(t.screen, this.preset, bitrate, pc.adapter?.tier, pc.sourceHeight)
     if (t.cam.track) {
       if (this.local) await tuneSide(t.cam, t.cam.track)
@@ -363,6 +361,13 @@ export class ScreenRoom {
     if (!pc.adapter || !sample) return
     pc.sourceHeight = sample.sourceHeight ?? pc.sourceHeight
     if (pc.adapter.update({ available: sample.uplink, sent: (sample.kbps ?? 0) * 1000, limit: sample.limit, capture: sample.capture, fps: sample.fps })) void this.tunePc(pc)
+  }
+
+  // A rota pode mudar no meio (a conexao direta fecha depois da retransmitida): o teto acompanha.
+  capRelay(pc, route) {
+    if (!route || !!pc.relay === (route === 'relay')) return
+    pc.relay = route === 'relay'
+    void this.tunePc(pc)
   }
 
   slotState() { return { screen: !!this.local, cam: !!this.cam, camFlip: this.camFlip } }
@@ -624,6 +629,7 @@ export class ScreenRoom {
           if (this.out.get(id) !== pc) return []
           const sample = readOutboundVideo(...samples[i + 1])
           if (!sample) return []
+          this.capRelay(pc, sample.route)
           this.adaptMobile(pc, sample)
           return [{ ...sample, id, name: this.peers.find((p) => p.id === id)?.name ?? '?' }]
         })

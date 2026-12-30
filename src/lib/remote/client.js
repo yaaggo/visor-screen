@@ -3,15 +3,13 @@
 // Estados: idle | asking | pending | connecting | live | reconnecting | denied | busy | lost | failed
 // Depois de 'live', uma queda (troca Wi-Fi/4G, tela bloqueada, PC sem resposta) vira 'reconnecting': a ultima imagem
 // fica na tela e um novo pedido com outro sid e feito ate voltar; o PC reaproveita a captura aberta.
-import { createIceLoader } from '../ice.js'
-import { API_BASE } from '../env.js'
+import { loadIce } from '../turn.js'
 import { hostsIn, remoteBus } from './bus.js'
 import { defaultQuality, deviceIdentity, quality, rememberHost, rid } from './shared.js'
 import { jsonReader, sendJson } from './transfer.js'
 import { Transfers } from './transfers.js'
 import { AdminLink, codeOf, deviceIdentity as adminIdentity, linesFor, pinOf, publicOf, setPin, toHex } from './admin.js'
 
-const loadIce = createIceLoader(`${API_BASE}/api/turn`)
 const HELLO_EVERY_MS = 2500
 const HELLO_TRIES = 4
 const CONNECT_MS = 20000
