@@ -5,7 +5,7 @@
 //   'ctl'  (confiavel, em ordem): cliques, teclas, texto, roda, ajustes
 //   'data' (confiavel): pedidos ao PC e arquivos (desk.js)
 //   'move' (sem retransmissao, sem ordem): posicoes do mouse e, na volta, o cursor do PC
-import { loadIce } from '../turn.js'
+import { loadIce, watchRelay } from '../turn.js'
 import { mungeRemote, preferCodecs } from '../quality.js'
 import { readOutboundVideo } from '../screenStats.js'
 import { AppAudioMixer } from '../appAudio.js'
@@ -237,7 +237,7 @@ export class RemoteHost {
   }
 
   async answer(s, p) {
-    const pc = s.pc = new RTCPeerConnection()
+    const pc = s.pc = watchRelay(new RTCPeerConnection())
     const alive = () => this.session === s
     pc.onicecandidate = (e) => e.candidate && this.reply(s.from, 'ice', { sid: s.sid, candidate: e.candidate.toJSON() })
     pc.onconnectionstatechange = () => {

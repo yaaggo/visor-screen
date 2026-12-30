@@ -45,7 +45,15 @@ a mesma dupla conecta num dia e falha no outro. Só um retransmissor (TURN) reso
 
 - `api/turn.js` lê da Vercel `TURN_URLS`, `TURN_USERNAME` e `TURN_CREDENTIAL` (principal) e os mesmos nomes com `TURN2_` (reserva). Sem
   eles, só STUN. Cloudflare continua aceita, mas pede cartão, e o dono não quer cartão em serviço nenhum.
-- O retransmissor só sai para quem manda um login válido: o endereço é público e a cota é do projeto. Toda conexão usa `lib/turn.js`.
+- **A cota é do dono (`yago`)**: ele sempre pode usar; os outros, só numa call em que ele está. O nome está em `RELAY_OWNER` (`lib/relay.js`)
+  e em `private.is_relay_owner()`: mude os dois.
+  - Servidor: o app do dono chama `relay_here` a cada minuto na sala (vale 150 s, apagado ao sair) e `/api/turn?room=<canal>` pergunta a `relay_allowed`.
+  - Cliente: `ScreenRoom.loadIce` descarta o retransmissor sem o dono na presença, e 45 s depois de ele sair as conexões retransmitidas
+    caem e tentam a rota direta. As diretas não são tocadas.
+  - A credencial do ExpressTURN é fixa: quem a extrair do app pode usá-la por fora. Se o uso subir sem explicação, troque a senha lá e na Vercel.
+- **Uso do mês** (anel no topo do deck, só para o dono): o ExpressTURN grátis dá 1000 GB por mês e não informa o consumo. Toda `RTCPeerConnection`
+  passa por `watchRelay`, que soma os bytes dos pares com candidato local `relay` e envia a `relay_add` uma vez por minuto (total por dia, sem dizer
+  de quem). O anel conta entrada e saída (×2) e zera no dia 1º: é estimativa, e versões até 1.31.0 não entram na soma.
 - Pelo retransmissor cada espectador tem teto de 6 Mb/s (`RELAY_BITRATE`, ~2,7 GB por hora). A rota aparece no diagnóstico como `TURN`.
 - Apps até 1.30.1 não mandam o login e seguem só com conexão direta.
 

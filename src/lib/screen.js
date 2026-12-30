@@ -4,13 +4,15 @@
 import { MOBILE_BITRATE, getPreset, mungeAnswer, preferCodecs, tuneSender, tuneSide, videoConstraints, viewerBitrate } from './quality.js'
 import { Adapter } from './adapt.js'
 import { deviceKind, presencePublisher } from './presence.js'
-import { loadIce } from './turn.js'
+import { roomIce, watchRelay } from './turn.js'
+import { isRelayOwner, isTurn } from './relay.js'
 import { readInboundVideo, readOutboundVideo } from './screenStats.js'
 import { VoiceMesh } from './voice.js'
 
 const uid = () => Math.random().toString(36).slice(2, 10)
 const GONE_MS = 15000
 const WATCH_MS = 9000
+const HOST_BEAT_MS = 60000 // dono do retransmissor avisa o servidor que esta na sala (validade: 150 s)
 const WATCH_TRIES = 6 // pedidos seguidos sem conectar antes de desistir de uma transmissao
 
 export class ScreenRoom {
@@ -38,14 +40,28 @@ export class ScreenRoom {
     this.cam = null // { stream, track, audio, cleanup }: fonte camera
     this.camFlip = false // camera espelhada para todos (quem assiste espelha na exibicao)
     this.closed = false
+    this.fetchIce = roomIce(roomId)
     // Voz (microfone opcional): malha de audio propria, sinalizada no mesmo canal (evento 'voice').
     this.voice = new VoiceMesh({
       me: me.id,
-      loadIce,
+      loadIce: () => this.loadIce(),
+      relayAllowed: () => this.relayAllowed,
       send: (to, type, data = {}) => this.channel?.send({ type: 'broadcast', event: 'voice', payload: { from: this.me.id, to, type, ...data } }),
       onChange: () => this.emit(),
       profileOf: (id) => this.peers.find((p) => p.id === id)?.profileId ?? null,
     })
+  }
+
+  // O retransmissor gasta a cota do dono: so com ele na sala.
+  get relayAllowed() { return isRelayOwner(this.me.name) || this.peers.some((p) => isRelayOwner(p.name)) }
+
+  async loadIce() {
+    const servers = await this.fetchIce()
+    return this.relayAllowed ? servers : servers.filter((s) => !isTurn(s))
+  }
+
+  hostBeat(here) {
+    void this.supabase.rpc?.('relay_here', { p_room: this.roomId, p_here: here }).then(() => {}, () => {})
   }
 
   get primary() { return this.inputs.values().next().value }
@@ -78,8 +94,12 @@ export class ScreenRoom {
   }
 
   async join() {
-    if (!this.ice) void loadIce()
     if (this.closed) return
+    if (isRelayOwner(this.me.name)) {
+      this.hostBeat(true)
+      this.hostTimer = setInterval(() => this.hostBeat(true), HOST_BEAT_MS)
+    }
+    void this.loadIce()
     this.publisher = presencePublisher(() => this.channel?.state === 'joined' && this.publishPresence(), {
       snapshot: () => JSON.stringify(this.presencePayload()),
       present: () => this.channel?.state !== 'joined' ? null : this.me.id in this.channel.presenceState(),
@@ -400,16 +420,17 @@ export class ScreenRoom {
   async serve(viewerId, sid) {
     if (!this.sharing) return this.send(viewerId, 'unavailable', { sid })
     this.closeOut(viewerId)
-    const pc = new RTCPeerConnection({ iceServers: this.ice })
+    const pc = watchRelay(new RTCPeerConnection(), {
+      allowed: () => this.relayAllowed,
+      cut: () => { if (this.out.get(viewerId) === pc) { this.closeOut(viewerId); this.emit() } },
+    })
     pc.sid = sid
     pc.pendingIce = []
     if (this.peers.find((p) => p.id === viewerId)?.device === 'mobile') pc.adapter = new Adapter(this.mobileLimits())
     this.out.set(viewerId, pc)
-    if (!this.ice) {
-      const iceServers = await loadIce()
-      if (this.out.get(viewerId) !== pc) return
-      pc.setConfiguration({ iceServers })
-    }
+    const iceServers = await this.loadIce()
+    if (this.out.get(viewerId) !== pc) return
+    pc.setConfiguration({ iceServers })
     this.msScreen ??= new MediaStream()
     this.msCam ??= new MediaStream()
     const add = (track, kind, ms) => pc.addTransceiver(track ?? kind, { direction: 'sendonly', streams: [ms] })
@@ -515,13 +536,15 @@ export class ScreenRoom {
     input.cam = !!(slots ? slots.cam : cam)
     input.screenOn = slots ? !!slots.screen : true
     input.camFlip = !!slots?.camFlip
-    const pc = new RTCPeerConnection({ iceServers: this.ice })
+    const pc = watchRelay(new RTCPeerConnection(), {
+      allowed: () => this.relayAllowed,
+      // Tenta de novo, agora so com conexao direta.
+      cut: () => { if (this.inputs.get(from) === input) { this.stopWatching(from); this.watch(from, input.preview) } },
+    })
     input.pc = pc
-    if (!this.ice) {
-      const iceServers = await loadIce()
-      if (this.inputs.get(from) !== input) return
-      pc.setConfiguration({ iceServers })
-    }
+    const iceServers = await this.loadIce()
+    if (this.inputs.get(from) !== input) return
+    pc.setConfiguration({ iceServers })
     pc.ontrack = (e) => {
       // Give a 60 fps viewer a few frames to absorb uneven packet arrival.
       if (e.track.kind === 'video' && 'jitterBufferTarget' in e.receiver) {
@@ -665,6 +688,7 @@ export class ScreenRoom {
     this.stopWatching()
     clearInterval(this.statsTimer)
     clearInterval(this.watchdog)
+    if (this.hostTimer) { clearInterval(this.hostTimer); this.hostBeat(false) }
     if (this.channel) this.supabase.removeChannel(this.channel)
   }
 }

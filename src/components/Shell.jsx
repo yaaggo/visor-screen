@@ -16,6 +16,8 @@ import UpdateButton from './UpdateButton.jsx'
 import Tooltips from './Tooltips.jsx'
 import ProfilePhoto from './ProfilePhoto.jsx'
 import { remoteAllowed } from '../lib/remoteUsers.js'
+import { isRelayOwner } from '../lib/relay.js'
+import { relayMonth } from '../lib/turn.js'
 import { inbox } from '../lib/remote/inbox.js'
 import { lazyPart } from '../lib/lazyPart.js'
 
@@ -486,7 +488,7 @@ export default function Shell({ profile, remoteHost }) {
           {!serverId && !join && !showRemote && !(clips && window.visor?.clips) && servers && <ServerHub call={call ? { server:servers.find(s => s.id === call.server_id), name:call.name, connected,
               live:visitors.some(v => (v.endpointId ?? v.id) === endpointId && v.channel === call.id && v.sharing) } : null}
             onResume={node => { const row = servers.find(s => s.id === call?.server_id); if (row) openServer(row, node) }} onHangup={disconnect}
-            activity={radar} remote={remoteAllowed(profile)} ownerId={profile.id} onDelete={deleteServer} onLeave={leaveServer} returningId={origin.current?.id} servers={servers} onSubmit={submitServer} onOpen={openServer} editProfile={() => setEditing(true)} logout={logout}/>}
+            activity={radar} remote={remoteAllowed(profile)} relayUsage={isRelayOwner(profile.username) ? relayMonth : null} ownerId={profile.id} onDelete={deleteServer} onLeave={leaveServer} returningId={origin.current?.id} servers={servers} onSubmit={submitServer} onOpen={openServer} editProfile={() => setEditing(true)} logout={logout}/>}
           {server && !channel && <ServerBoard key={server.id} server={server} owner={isOwner} returning={returning}
             channels={knownChannels?.filter(c => c.kind === 'screen' && c.server_id === serverId) ?? []}
             people={listedVisitors} me={{ id: endpointId, profileId: profile.id, name: profile.username, photo }}

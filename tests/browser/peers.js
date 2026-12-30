@@ -5,7 +5,7 @@
   const actualFetch = window.fetch
   let recovered = false, calls = 0
   window.fetch = (url, options) => {
-    if (url !== '/api/turn') return actualFetch(url, options)
+    if (!String(url).startsWith('/api/turn?room=qa')) return actualFetch(url, options)
     calls++
     return Promise.resolve(recovered
       ? Response.json({ iceServers: [{ urls: 'turn:127.0.0.1:9', username: 'qa', credential: 'qa' }], ttl: 100 })
@@ -34,13 +34,14 @@
   }
   try {
     for (const id of ['sender', 'a', 'b']) {
-      const room = new ScreenRoom({ supabase: { removeChannel() {} }, roomId: 'qa', me: { id, name:id }, onChange() {} })
+      const room = new ScreenRoom({ supabase: { removeChannel() {} }, roomId: 'qa', me: { id, name:id === 'sender' ? 'yago' : id }, onChange() {} })
       room.channel = { state: 'joined', send({ payload }) { setTimeout(() => rooms.get(payload.to)?.onSignal(payload), 0) } }
       rooms.set(id, room)
     }
     const [sender, a, b] = rooms.values()
+    const viaTurn = pc => pc.getConfiguration().iceServers.some(server => [server.urls].flat().includes('turn:127.0.0.1:9'))
     await sender.startShare({ stream:canvas.captureStream(25) }, '480p30', 2000000)
-    for (const viewer of [a, b]) viewer.peers = [{ id:'sender', sharing:true, shareId:sender.shareId }]
+    for (const viewer of [a, b]) viewer.peers = [{ id:'sender', name:viewer === b ? 'yago' : 'outra', sharing:true, shareId:sender.shareId }]
     a.watch('sender')
     const before = await playing(a)
     const first = sender.out.get('a')
@@ -49,14 +50,16 @@
     await wait(5100)
     b.watch('sender')
     const second = await playing(b)
+    // Quem ve o dono na call usa o retransmissor; sem ele, a sala descarta o que o servidor mandar.
+    const ownerOnly = viaTurn(b.inPc) && !(await a.loadIce()).some(server => [server.urls].flat().some(u => u.startsWith('turn')))
     const config = sender.out.get('b').getConfiguration().iceServers
     const firstPreserved = first === sender.out.get('a') && JSON.stringify(initial) === JSON.stringify(first.getConfiguration().iceServers)
     const firstAdvanced = await decoded(a) > before
     a.stopWatching('sender')
     await wait(350)
     return {
-      firstAdvanced, firstPreserved, secondAdvanced: await decoded(b) > second,
-      renewed: calls === 2 && config.some(server => [server.urls].flat().includes('turn:127.0.0.1:9')),
+      ownerOnly, firstAdvanced, firstPreserved, secondAdvanced: await decoded(b) > second,
+      renewed: calls >= 2 && config.some(server => [server.urls].flat().includes('turn:127.0.0.1:9')),
       independent: !sender.out.has('a') && sender.out.has('b'),
     }
   } finally {

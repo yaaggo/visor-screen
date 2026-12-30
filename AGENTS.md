@@ -71,7 +71,7 @@ src/lib/
   quality.js         presets, bitrates, SDP, codecs; adapt.js = degraus por banda; screenStats.js = getStats()
   sources.js, nativeCapture.js, appAudio.js, replay.js (+ replayWorker.js)
   remote/            controle remoto: host.js e desk.js (PC), client.js e transfers.js (quem controla), gestures.js, device.js (ponte Android)
-  ice.js, turn.js    servidores ICE e retransmissor
+  ice.js, turn.js, relay.js   servidores ICE, retransmissor (só com o dono na call) e contagem da cota
   topics.js, presence.js, keepSession.js, session.js, liveRows.js   Realtime e sessão
   login.js, authLink.js, route.js, apkUpdate.js, net.js
 src/components/

@@ -1,5 +1,5 @@
-// Vercel Function: servidores ICE. STUN para todos; os retransmissores (TURN) so para quem esta logado, porque a cota
-// e do dono do projeto e este endereco e publico.
+// Vercel Function: servidores ICE. STUN para todos; os retransmissores (TURN) so para o dono da cota ou para quem esta
+// numa call (?room=<canal>) com ele. O banco decide: public.relay_allowed.
 //   TURN_URLS, TURN_USERNAME, TURN_CREDENTIAL     retransmissor principal (URLs separadas por virgula)
 //   TURN2_URLS, TURN2_USERNAME, TURN2_CREDENTIAL  reserva opcional, de outro servico
 //   CLOUDFLARE_TURN_KEY_ID, CLOUDFLARE_TURN_API_TOKEN  alternativa com credenciais temporarias
@@ -15,13 +15,20 @@ const HEADERS = {
 }
 const reply = (body) => new Response(JSON.stringify(body), { headers: HEADERS })
 
-async function signedIn(request) {
+const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i
+async function allowed(request) {
   const authorization = request.headers.get('authorization')
   const { VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLISHABLE_KEY: apikey } = process.env
   if (!/^Bearer \S+$/.test(authorization ?? '') || !url || !apikey) return false
   try {
-    const r = await fetch(`${url}/auth/v1/user`, { headers: { apikey, Authorization: authorization }, signal: AbortSignal.timeout(3000) })
-    return r.ok
+    const room = new URL(request.url).searchParams.get('room')
+    const r = await fetch(`${url}/rest/v1/rpc/relay_allowed`, {
+      method: 'POST',
+      headers: { apikey, Authorization: authorization, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_room: UUID.test(room ?? '') ? room : null }),
+      signal: AbortSignal.timeout(3000),
+    })
+    return r.ok && await r.json() === true
   } catch { return false }
 }
 
@@ -49,6 +56,6 @@ async function cloudflare() {
 export function OPTIONS() { return new Response(null, { status: 204, headers: HEADERS }) }
 
 export async function GET(request) {
-  if (!await signedIn(request)) return reply({ iceServers: [STUN] })
+  if (!await allowed(request)) return reply({ iceServers: [STUN] })
   return reply({ iceServers: [STUN, ...fixed('TURN'), ...fixed('TURN2'), ...await cloudflare()], ttl: TTL })
 }

@@ -8,6 +8,7 @@ import { attachFanPhysics } from '../lib/fanPhysics.js'
 import { createAsciiField, photoMask } from '../lib/asciiField.js'
 import { arrivedFrom } from '../lib/nav.js'
 import { isCelestial } from '../lib/celestial.js'
+import RelayGauge from './RelayGauge.jsx'
 
 // Sample a unit-mass spring in four substeps per 60 Hz frame, as in Fan Cards.
 function spring(k, damping) {
@@ -46,7 +47,7 @@ function Face({server, live}) {
 }
 
 // activity (opcional): { [serverId]: { people, live } } vindo da presenca; acende cartas, aneis e contagens.
-export default function ServerHub({ servers, ownerId, onDelete, onLeave, returningId, onOpen, onSubmit, editProfile, logout, call, onResume, onHangup, activity, clipsRoute = '#/clips', remote = false }) {
+export default function ServerHub({ servers, ownerId, onDelete, onLeave, returningId, onOpen, onSubmit, editProfile, logout, call, onResume, onHangup, activity, clipsRoute = '#/clips', remote = false, relayUsage = null }) {
   const account = usePopover()
   const serversPerPage = usePerPage()
   // A call em andamento fica no centro do deck, fora da mao.
@@ -478,6 +479,7 @@ export default function ServerHub({ servers, ownerId, onDelete, onLeave, returni
       <button className="hub-brand" aria-label="Menu da conta" aria-expanded={account.open} onClick={()=>account.setOpen(!account.open)}><i className="brand-mark" aria-hidden/>Visor</button>
       {window.visor?.clips && <button className="hub-clips" aria-label="Clipes" data-tip="Clipes" onClick={goClips}><Clapperboard size={16} strokeWidth={1.8}/></button>}
       {remote && <button className="hub-clips" aria-label="Controle remoto" data-tip="Remoto" onClick={()=>{ location.hash = '#/remoto' }}><MonitorSmartphone size={16} strokeWidth={1.8}/></button>}
+      {relayUsage && <RelayGauge read={relayUsage}/>}
       {account.open && <div className="hub-account-menu"><button onClick={()=>{account.setOpen(false);editProfile()}}><UserRound size={15}/>Perfil</button><SoundToggle size={15}/><button onClick={logout}><LogOut size={15}/>Sair</button></div>}
     </div></header>
     <div ref={center} className={'deck-center step-'+step}>

@@ -9,6 +9,8 @@
 // (ou track.enabled), sem renegociar. A reproducao e por <audio> (o cancelamento de eco do navegador cobre),
 // com volume e mudo por pessoa guardados pelo perfil, e "nao ouvir vozes" (so a transmissao) para o proprio cliente.
 
+import { watchRelay } from './turn.js'
+
 const uid = () => Math.random().toString(36).slice(2, 10)
 const GONE_MS = 15000
 const CONNECT_MS = 20000
@@ -23,10 +25,11 @@ export const MIC_DEVICE_KEY = 'visor.micDevice'
 const MIC_CONSTRAINTS = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
 
 export class VoiceMesh {
-  constructor({ me, send, loadIce, onChange, profileOf = () => null }) {
+  constructor({ me, send, loadIce, onChange, relayAllowed = () => true, profileOf = () => null }) {
     this.me = me
     this.send = send // (to, type, data) => void; to = endpoint ou '*'
     this.loadIce = loadIce
+    this.relayAllowed = relayAllowed
     this.onChange = onChange
     this.profileOf = profileOf
     this.links = new Map() // peer -> { pc, sid, pending, stream, audio, timer }
@@ -138,7 +141,10 @@ export class VoiceMesh {
   }
 
   open(peer, sid) {
-    const pc = new RTCPeerConnection()
+    const pc = watchRelay(new RTCPeerConnection(), {
+      allowed: this.relayAllowed,
+      cut: () => { if (this.links.get(peer) === link) { this.drop(peer); this.retry(peer); this.emit() } },
+    })
     const link = { pc, sid, pending: [], stream: null, audio: null, timer: 0, at: Date.now() }
     this.links.set(peer, link)
     pc.onicecandidate = (e) => e.candidate && this.send(peer, 'ice', { sid, candidate: e.candidate.toJSON() })

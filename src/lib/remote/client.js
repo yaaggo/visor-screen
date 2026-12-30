@@ -3,7 +3,7 @@
 // Estados: idle | asking | pending | connecting | live | reconnecting | denied | busy | lost | failed
 // Depois de 'live', uma queda (troca Wi-Fi/4G, tela bloqueada, PC sem resposta) vira 'reconnecting': a ultima imagem
 // fica na tela e um novo pedido com outro sid e feito ate voltar; o PC reaproveita a captura aberta.
-import { loadIce } from '../turn.js'
+import { loadIce, watchRelay } from '../turn.js'
 import { hostsIn, remoteBus } from './bus.js'
 import { defaultQuality, deviceIdentity, quality, rememberHost, rid } from './shared.js'
 import { jsonReader, sendJson } from './transfer.js'
@@ -245,7 +245,7 @@ export class RemoteClient {
     clearTimeout(this.timer)
     const { sid } = this
     this.code = null
-    const pc = this.pc = new RTCPeerConnection()
+    const pc = this.pc = watchRelay(new RTCPeerConnection())
     this.earlyIce = []
     const alive = () => this.pc === pc
     this.timer = setTimeout(() => { if (alive()) this.fail() }, CONNECT_MS)

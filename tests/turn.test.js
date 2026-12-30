@@ -9,17 +9,17 @@ const ENV = {
   TURN_URLS: 'turn:a.test:3478, turn:a.test:3478?transport=tcp', TURN_USERNAME: 'ua', TURN_CREDENTIAL: 'ca',
   TURN2_URLS: 'turns:b.test:443?transport=tcp', TURN2_USERNAME: 'ub', TURN2_CREDENTIAL: 'cb',
 }
-function setup(t, env = ENV, auth = async () => Response.json({ id: 'qa' })) {
+function setup(t, env = ENV, auth = async () => Response.json(true)) {
   const old = { ...process.env }
   for (const key of Object.keys(process.env)) if (/^(TURN|CLOUDFLARE_TURN|VITE_SUPABASE)/.test(key)) delete process.env[key]
   Object.assign(process.env, env)
   t.after(() => { for (const key of Object.keys(ENV)) delete process.env[key]; Object.assign(process.env, old) })
   return t.mock.method(globalThis, 'fetch', auth).mock
 }
-const ask = async (token) => (await GET(new Request('https://visor.test/api/turn', { headers: token ? { Authorization: `Bearer ${token}` } : {} }))).json()
+const ask = async (token, query = '') => (await GET(new Request('https://visor.test/api/turn' + query, { headers: token ? { Authorization: `Bearer ${token}` } : {} }))).json()
 const hasTurn = ({ iceServers }) => iceServers.some((s) => [s.urls].flat().some((u) => /^turns?:/.test(u)))
 
-test('quem está logado recebe todos os retransmissores configurados', async (t) => {
+test('quem o banco libera recebe todos os retransmissores configurados', async (t) => {
   const fetches = setup(t)
   const { iceServers, ttl } = await ask('ok')
   assert.deepEqual(iceServers.slice(1), [
@@ -28,6 +28,14 @@ test('quem está logado recebe todos os retransmissores configurados', async (t)
   ])
   assert.ok(ttl > 0)
   assert.equal(fetches.calls[0].arguments[1].headers.Authorization, 'Bearer ok')
+})
+
+test('o banco decide pela call: sem o dono nela, só STUN', async (t) => {
+  const fetches = setup(t, ENV, async () => Response.json(false))
+  const room = '0b1c2d3e-0000-4000-8000-000000000001'
+  assert.equal(hasTurn(await ask('ok', '?room=' + room)), false)
+  assert.equal(hasTurn(await ask('ok', '?room=qualquer')), false)
+  assert.deepEqual(fetches.calls.map((c) => JSON.parse(c.arguments[1].body).p_room), [room, null])
 })
 
 test('sem login, com login recusado ou Auth fora do ar, só STUN', async (t) => {
