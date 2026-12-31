@@ -56,9 +56,31 @@
     const firstPreserved = first === sender.out.get('a') && JSON.stringify(initial) === JSON.stringify(first.getConfiguration().iceServers)
     const firstAdvanced = await decoded(a) > before
     a.stopWatching('sender')
+    // Espectador ate a 1.17: fica com o stream da ultima trilha que chega. Tem de sobrar o que mostra a tela.
+    const old = new RTCPeerConnection(), oldSignals = []
+    let oldStream = null, answered = false
+    old.ontrack = e => { oldStream = e.streams[0] ?? oldStream }
+    old.onicecandidate = e => e.candidate && sender.onSignal({ from:'old', type:'ice', sid:'old', dir:'up', candidate:e.candidate.toJSON() })
+    rooms.set('old', { me:{ id:'old' }, leave: () => old.close(), async onSignal({ type, sdp, candidate }) {
+      if (type === 'ice') return answered ? old.addIceCandidate(candidate) : oldSignals.push(candidate)
+      if (type !== 'offer') return
+      await old.setRemoteDescription(sdp)
+      answered = true
+      for (const c of oldSignals.splice(0)) await old.addIceCandidate(c)
+      await old.setLocalDescription(await old.createAnswer())
+      await sender.onSignal({ from:'old', type:'answer', sid:'old', sdp:old.localDescription.toJSON() })
+    } })
+    await sender.onSignal({ from:'old', type:'request', sid:'old' })
+    await playing({ me:{ id:'old' }, inPc:old })
+    const screen = document.createElement('video')
+    screen.muted = true
+    screen.srcObject = oldStream
+    screen.play().catch(() => {})
+    for (let i = 0; i < 30 && !screen.videoWidth; i++) await wait(100)
+    const oldViewer = screen.videoWidth > 0
     await wait(350)
     return {
-      ownerOnly, firstAdvanced, firstPreserved, secondAdvanced: await decoded(b) > second,
+      ownerOnly, oldViewer, firstAdvanced, firstPreserved, secondAdvanced: await decoded(b) > second,
       renewed: calls >= 2 && config.some(server => [server.urls].flat().includes('turn:127.0.0.1:9')),
       independent: !sender.out.has('a') && sender.out.has('b'),
     }

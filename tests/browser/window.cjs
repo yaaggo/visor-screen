@@ -143,7 +143,7 @@ async function run() {
     await win.loadURL(base + '#/mesa-teste')
     const scenario = await fs.readFile(path.join(__dirname,'peers.js'),'utf8')
     const result = await read(scenario)
-    assert.ok(result.ownerOnly && result.firstAdvanced && result.secondAdvanced && result.firstPreserved && result.renewed && result.independent, JSON.stringify(result))
+    assert.ok(result.ownerOnly && result.oldViewer && result.firstAdvanced && result.secondAdvanced && result.firstPreserved && result.renewed && result.independent, JSON.stringify(result))
     console.log('OK – vídeo WebRTC, recuperação de ICE e desconexão independente')
   }
 

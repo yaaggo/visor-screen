@@ -28,6 +28,8 @@ fazem sinalização.
 - Canal `screen:<canal>`: presença mais broadcast `signal`; `sid` descarta sinais velhos.
 - Quatro transceivers fixos por conexão (vídeo e áudio da tela, vídeo e áudio da câmera). Ligar, trocar ou desligar é `replaceTrack`
   mais o sinal `slots`, sem renegociar. O espectador separa tela e câmera pelo índice do transceiver.
+  O áudio da câmera vai sem `MediaStream`: apps até a 1.17 mostram o stream da última trilha e, com um próprio da câmera, ficavam
+  conectados e sem imagem. Também não vai no da tela, porque o WebRTC sincroniza um só áudio por stream.
 - Quem some da presença só perde a conexão após 15 s (`GONE_MS`); saída pela interface fecha na hora.
 - H264 primeiro (encoder de hardware), `maintain-resolution`. Espectador no computador começa no bitrate escolhido, com piso de até
   4 Mb/s; espectador no **celular** tem teto de 10 Mb/s e usa os degraus de `adapt.js`, sem afetar os outros.

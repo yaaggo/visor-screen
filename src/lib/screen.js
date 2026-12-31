@@ -432,12 +432,13 @@ export class ScreenRoom {
     if (this.out.get(viewerId) !== pc) return
     pc.setConfiguration({ iceServers })
     this.msScreen ??= new MediaStream()
-    this.msCam ??= new MediaStream()
-    const add = (track, kind, ms) => pc.addTransceiver(track ?? kind, { direction: 'sendonly', streams: [ms] })
-    const screen = add(this.local?.getVideoTracks()[0], 'video', this.msScreen)
-    const screenAudio = add(this.local?.getAudioTracks()[0], 'audio', this.msScreen)
-    const cam = add(this.cam?.track, 'video', this.msScreen) // mesmo stream da tela: versoes antigas tocam a 1a trilha
-    const camAudio = add(this.cam?.audio, 'audio', this.msCam)
+    // O audio da camera vai sem stream. Ate a 1.17 o espectador mostra o stream da ultima trilha que chega: um so da
+    // camera o deixava conectado e sem imagem. No da tela tambem nao: o WebRTC sincroniza um audio por stream.
+    const add = (track, kind, streams = [this.msScreen]) => pc.addTransceiver(track ?? kind, { direction: 'sendonly', streams })
+    const screen = add(this.local?.getVideoTracks()[0], 'video')
+    const screenAudio = add(this.local?.getAudioTracks()[0], 'audio')
+    const cam = add(this.cam?.track, 'video') // mesmo stream da tela: versoes antigas tocam a 1a trilha
+    const camAudio = add(this.cam?.audio, 'audio', [])
     preferCodecs(screen)
     preferCodecs(cam)
     pc.slots = { screen: screen.sender, screenAudio: screenAudio.sender, cam: cam.sender, camAudio: camAudio.sender }
