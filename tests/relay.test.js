@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ABSENT_MS, createRelayMeter, isRelayOwner, relayLabel, relayTraffic } from '../src/lib/relay.js'
+import { ABSENT_MS, createCallUsage, createRelayMeter, isRelayOwner, relayAmount, relayLabel, relayTraffic } from '../src/lib/relay.js'
 
 const report = (local, remote, sent, received = 0) => new Map([
   ['T', { id: 'T', type: 'transport', selectedCandidatePairId: 'P' }],
@@ -98,8 +98,31 @@ test('sem o dono na call, só a conexão retransmitida cai, depois da folga', as
   assert.deepEqual(cuts, ['relayed'])
 })
 
+test('gasto da call e ritmo por hora, com o total somado uma vez por minuto', () => {
+  const call = createCallUsage()
+  const MIN = 60000
+  call.add(500e6, 0)
+  assert.deepEqual([call.spent, call.perHour], [0, null])
+  call.add(540e6, 30000)
+  assert.equal(call.perHour, null)
+  // 40 MB por minuto = 2,4 GB por hora, lido a cada 30 s
+  for (let t = 60000; t <= 10 * MIN; t += 30000) call.add(500e6 + 40e6 * Math.floor((t + 30000) / MIN), t)
+  assert.equal(call.spent, 400e6)
+  assert.equal(call.perHour, 2.4e9)
+  // parou de passar pelo retransmissor: cai e zera
+  call.add(900e6, 13 * MIN)
+  assert.ok(call.perHour > 0 && call.perHour < 2.4e9)
+  call.add(900e6, 15 * MIN)
+  assert.equal(call.perHour, 0)
+  assert.equal(call.spent, 400e6)
+  // virada do mes: recomeca
+  call.add(10e6, 16 * MIN)
+  assert.deepEqual([call.spent, call.perHour], [0, null])
+})
+
 test('rótulo conta entrada e saída e o dono não depende de maiúsculas', () => {
   assert.deepEqual(relayLabel(60e9), { ratio: .12, percent: '12%', text: '120 de 1000 GB' })
   assert.equal(relayLabel(1.25e9).text, '2,5 de 1000 GB')
+  assert.deepEqual([0, 120e6, 499.9e6, 1.25e9, -5].map(relayAmount), ['0 MB', '240 MB', '999 MB', '2,5 GB', '0 MB'])
   assert.ok(isRelayOwner('Yago') && !isRelayOwner('yago2') && !isRelayOwner(undefined))
 })

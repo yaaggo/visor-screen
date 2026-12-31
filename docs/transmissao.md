@@ -53,9 +53,11 @@ a mesma dupla conecta num dia e falha no outro. Só um retransmissor (TURN) reso
   - Cliente: `ScreenRoom.loadIce` descarta o retransmissor sem o dono na presença, e 45 s depois de ele sair as conexões retransmitidas
     caem e tentam a rota direta. As diretas não são tocadas.
   - A credencial do ExpressTURN é fixa: quem a extrair do app pode usá-la por fora. Se o uso subir sem explicação, troque a senha lá e na Vercel.
-- **Uso do mês** (anel no topo do deck, só para o dono): o ExpressTURN grátis dá 1000 GB por mês e não informa o consumo. Toda `RTCPeerConnection`
+- **Uso do mês** (anel no topo do deck e na barra da sala, só para o dono): o ExpressTURN grátis dá 1000 GB por mês e não informa o consumo. Toda `RTCPeerConnection`
   passa por `watchRelay`, que soma os bytes dos pares com candidato local `relay` e envia a `relay_add` uma vez por minuto (total por dia, sem dizer
   de quem). O anel conta entrada e saída (×2) e zera no dia 1º: é estimativa, e versões até 1.31.0 não entram na soma.
+  Na sala, o número é o gasto desde a entrada na call (total do mês agora menos o da entrada, até ~90 s de atraso); o toque mostra o do mês.
+  Ao lado vai o ritmo por hora de todos na conta (`createCallUsage`, últimos 5 min); aparece depois de uns 2 a 3 min consumindo.
 - Pelo retransmissor cada espectador tem teto de 6 Mb/s (`RELAY_BITRATE`, ~2,7 GB por hora). A rota aparece no diagnóstico como `TURN`.
 - Apps até 1.30.1 não mandam o login e seguem só com conexão direta.
 

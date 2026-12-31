@@ -141,7 +141,7 @@
     // O servico trocado por outro (chave diferente) nao recebe nada.
     client.closeAdmin()
     const pins = localStorage.getItem('visor.remoteAdmin')
-    localStorage.setItem('visor.remoteAdmin', pins.replace(/04[0-9a-f]{8}/, '04deadbeef'))
+    localStorage.setItem('visor.remoteAdmin', pins.replace(/:"04[0-9a-f]{8}/, ':"04deadbeef'))
     await client.openAdmin()
     result.adminPinned = !client.admin && client.adminNote === 'O PC mudou. Ative de novo'
     localStorage.setItem('visor.remoteAdmin', pins)
@@ -222,10 +222,10 @@
     await until('avisar o primeiro', () => client.state === 'lost')
     // Sumiu de vez, pausado: o PC nao espera os 10 minutos de quem so trocou de app.
     await until('PC ver a conexao', () => host.session.connected)
-    host.session.paused = true
-    host.session.downAt = Date.now() - 60000
-    host.session.connected = false
-    await until('soltar a sessao morta', () => !host.session, 4000)
+    const gone = host.session
+    Object.assign(gone, { paused: true, downAt: Date.now() - 60000, connected: false })
+    // O outro aparelho segue vivo no teste e reconecta em seguida: o que vale e a sessao antiga ter saido.
+    await until('soltar a sessao morta', () => host.session !== gone, 4000)
     other.stop()
     return result
   } finally {

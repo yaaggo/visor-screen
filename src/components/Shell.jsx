@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, MoreHorizontal, Pencil, Cast, ImagePlus, Link2, TriangleAlert, LogOut, MessageSquare, Mic, MicOff, Monitor, Plus, PhoneOff, Radio, Smartphone, Trash2, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import SoundToggle from './SoundToggle.jsx'
@@ -13,10 +13,11 @@ import { acquireTopic, presenceList } from '../lib/topics.js'
 import { Avatar, CopyButton, IconButton, ServerFace, usePopover } from './ui.jsx'
 import ServerHub from './ServerHub.jsx'
 import UpdateButton from './UpdateButton.jsx'
+import RelayGauge from './RelayGauge.jsx'
 import Tooltips from './Tooltips.jsx'
 import ProfilePhoto from './ProfilePhoto.jsx'
 import { remoteAllowed } from '../lib/remoteUsers.js'
-import { isRelayOwner } from '../lib/relay.js'
+import { createCallUsage, isRelayOwner } from '../lib/relay.js'
 import { relayMonth } from '../lib/turn.js'
 import { inbox } from '../lib/remote/inbox.js'
 import { lazyPart } from '../lib/lazyPart.js'
@@ -421,6 +422,8 @@ export default function Shell({ profile, remoteHost }) {
     return () => cancelAnimationFrame(id)
   }, [serverId, channelId])
   const [voice, setVoice] = useState(null) // { muted, toggle } com o microfone da call ligado
+  const relayUsage = isRelayOwner(profile.username) ? relayMonth : null
+  const relayCall = useMemo(createCallUsage, [call?.id]) // uma contagem por entrada na call
   const callVisible = Boolean(call && call.id === channel?.id)
   const callLabel = call ? (connected ? 'Conectado' : 'Conectando…') : 'Desconectado'
 
@@ -478,6 +481,7 @@ export default function Shell({ profile, remoteHost }) {
             </div>
           )}
           {server.invite_code && <CopyButton text={roomLink(server.invite_code, channel.id, profile.id)} label="Link da sala" icon={Link2}/>}
+          {callVisible && relayUsage && <RelayGauge read={relayUsage} call={relayCall}/>}
           <div id="call-head-slot" className="head-slot"/>
         </header>}
         <div className="main-body">
@@ -488,7 +492,7 @@ export default function Shell({ profile, remoteHost }) {
           {!serverId && !join && !showRemote && !(clips && window.visor?.clips) && servers && <ServerHub call={call ? { server:servers.find(s => s.id === call.server_id), name:call.name, connected,
               live:visitors.some(v => (v.endpointId ?? v.id) === endpointId && v.channel === call.id && v.sharing) } : null}
             onResume={node => { const row = servers.find(s => s.id === call?.server_id); if (row) openServer(row, node) }} onHangup={disconnect}
-            activity={radar} remote={remoteAllowed(profile)} relayUsage={isRelayOwner(profile.username) ? relayMonth : null} ownerId={profile.id} onDelete={deleteServer} onLeave={leaveServer} returningId={origin.current?.id} servers={servers} onSubmit={submitServer} onOpen={openServer} editProfile={() => setEditing(true)} logout={logout}/>}
+            activity={radar} remote={remoteAllowed(profile)} relayUsage={relayUsage} ownerId={profile.id} onDelete={deleteServer} onLeave={leaveServer} returningId={origin.current?.id} servers={servers} onSubmit={submitServer} onOpen={openServer} editProfile={() => setEditing(true)} logout={logout}/>}
           {server && !channel && <ServerBoard key={server.id} server={server} owner={isOwner} returning={returning}
             channels={knownChannels?.filter(c => c.kind === 'screen' && c.server_id === serverId) ?? []}
             people={listedVisitors} me={{ id: endpointId, profileId: profile.id, name: profile.username, photo }}

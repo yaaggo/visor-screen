@@ -14,6 +14,7 @@ const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
 const expiry = Math.floor(Date.now() / 1000) + 3600
 const token = [encode({ alg: 'HS256', typ: 'JWT' }), encode({ sub:user.id, exp:expiry, role:'authenticated' }), 'dGVzdA'].join('.')
 // Only the packaged renderer uses these local endpoints. Component tests control their own timing.
+let monthBytes = 300e6
 function mockBackend(req, res, next) {
   const url = new URL(req.url, 'http://localhost')
   if (!/^\/(auth|rest)\/v1\//.test(url.pathname)) return next()
@@ -25,8 +26,9 @@ function mockBackend(req, res, next) {
   if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password')
     res.end(JSON.stringify({ user, access_token:token, refresh_token:'local-qa', expires_in:3600, token_type:'bearer' }))
   else if (url.pathname === '/auth/v1/user') res.end(JSON.stringify(user))
-  else if (url.pathname === '/rest/v1/profiles') res.end(JSON.stringify([{ id:user.id, username:'qa' }]))
-  else if (url.pathname === '/rest/v1/servers') res.end(JSON.stringify([{ id:'local', name:'QA', owner_id:user.id }]))
+  else if (url.pathname === '/rest/v1/profiles') res.end(JSON.stringify([{ id:user.id, username:'yago' }])) // dono da cota: ve o consumo do retransmissor
+  else if (url.pathname === '/rest/v1/rpc/relay_month') res.end(String(monthBytes += 60e6))
+  else if (url.pathname === '/rest/v1/servers') res.end(JSON.stringify([{ id:'local', name:'QA', owner_id:user.id, invite_code:'convite' }]))
   else if (url.pathname === '/rest/v1/channels') res.end(JSON.stringify([{ id:'sala', name:'tela', server_id:'local', kind:'screen' }]))
   else if (url.pathname.startsWith('/rest/v1/')) res.end('[]')
   else { res.statusCode = 404; res.end('{}') }

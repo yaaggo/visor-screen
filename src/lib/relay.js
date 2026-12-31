@@ -97,6 +97,38 @@ export function createRelayMeter({ send, storage, now = Date.now }) {
 
 export const relayUsed = (bytes) => bytes * PASSES
 const number = (n) => n.toLocaleString('pt-BR', { maximumFractionDigits: n < 10 ? 1 : 0 })
+// Gasto de uma call a partir do total do mes: quanto desde a entrada e o ritmo por hora. Os apps somam uma vez por minuto,
+// entao o ritmo e medido entre mudancas do total: comparar leituras quaisquer contaria um minuto a mais ou a menos.
+const RATE_WINDOW_MS = 5 * 60000
+const RATE_MIN_MS = 100000
+const RATE_IDLE_MS = 150000 // sem nada novo por mais que isso: o consumo parou
+export function createCallUsage() {
+  let from = null, last = 0, readAt = 0, changes = []
+  return {
+    add(bytes, at = Date.now()) {
+      if (from == null || bytes < last) { from = bytes; changes = [] } // primeira leitura, ou o mes virou
+      else if (bytes > last) changes.push({ at, bytes })
+      last = bytes
+      readAt = at
+      while (changes.length > 2 && changes[1].at <= at - RATE_WINDOW_MS) changes.shift()
+    },
+    get spent() { return from == null ? 0 : last - from },
+    // Bytes por hora; nulo enquanto nao ha medida suficiente.
+    get perHour() {
+      const first = changes[0], end = changes.at(-1)
+      if (!first) return null
+      if (readAt - end.at > RATE_WINDOW_MS) return 0
+      const until = readAt - end.at > RATE_IDLE_MS ? readAt : end.at
+      return until - first.at < RATE_MIN_MS ? null : (end.bytes - first.bytes) / (until - first.at) * 3600000
+    },
+  }
+}
+
+// Consumo de uma call: em MB ate 1 GB, para o numero andar enquanto se olha.
+export function relayAmount(bytes) {
+  const used = relayUsed(Math.max(0, bytes))
+  return used < 1e9 ? `${Math.floor(used / 1e6)} MB` : `${number(used / 1e9)} GB`
+}
 export function relayLabel(bytes) {
   const used = relayUsed(bytes)
   return { ratio: used / RELAY_QUOTA, percent: Math.floor(used / RELAY_QUOTA * 100) + '%', text: `${number(used / 1e9)} de ${RELAY_QUOTA / 1e9} GB` }

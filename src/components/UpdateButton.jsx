@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { LoaderCircle, RotateCw } from 'lucide-react'
+import { Download, LoaderCircle } from 'lucide-react'
 import { supabase } from '../lib/supabase.js'
 import { apkUpdater } from '../lib/apkUpdate.js'
 
@@ -50,5 +50,5 @@ export default function UpdateButton({ away = false }) {
       else if(typeof r==='string') setInstalling(false) // Android: instalador ou permissao abertos; o app segue aberto
     }
     catch { setFailed(true); setInstalling(false) }
-  }}>{installing?<LoaderCircle size={16} className="spin"/>:<RotateCw size={16}/>}</button>, document.body)
+  }}>{installing?<LoaderCircle size={16} className="spin"/>:<Download size={16}/>}</button>, document.body)
 }

@@ -709,9 +709,16 @@ button:disabled {
   gap: 8px;
   font-weight: 600;
   color: var(--text);
+  min-width: 0;
   animation: word-roll var(--t-med) var(--spring) both;
 }
+.main-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .main-title svg {
+  flex: none;
   color: var(--muted);
 }
 .main-body {
@@ -2240,12 +2247,17 @@ button:disabled {
 .relay-gauge { display:flex; align-items:center; gap:7px; height:30px; margin-left:6px; padding:0 7px; border-radius:9px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; transition:background .15s,color .15s }
 .relay-gauge:hover,.relay-gauge.is-high { color:var(--text) }
 .relay-gauge:hover { background:var(--hover) }
+.main-head .relay-gauge { margin-left:0 }
+.relay-call { display:flex; gap:8px }
+.relay-call b,.relay-call i { font-weight:inherit; font-style:normal }
+.relay-call i { opacity:.7; animation:rise var(--t-med) var(--spring) both }
+@media(max-width:600px) { .relay-call { flex-direction:column; gap:0; font-size:11px; line-height:1.2; text-align:left } }
 .relay-gauge svg { flex:none; transform:rotate(-90deg) }
 .relay-gauge circle { fill:none; stroke:currentColor; stroke-width:2.2 }
 .relay-gauge circle:first-child { opacity:.25 }
 .relay-gauge circle + circle { stroke-linecap:round; transition:stroke-dashoffset .6s cubic-bezier(.2,.8,.2,1) }
 .relay-gauge span { animation:rise var(--t-med) var(--spring) both }
-@media(prefers-reduced-motion:reduce) { .relay-gauge circle + circle { transition:none } .relay-gauge span { animation:none } }
+@media(prefers-reduced-motion:reduce) { .relay-gauge circle + circle { transition:none } .relay-gauge span,.relay-call i { animation:none } }
 .hub-brand,.hub-account-menu button { display:flex; align-items:center; gap:9px }
 .hub-brand { font-size:18px; font-weight:650; letter-spacing:-.035em }
 .hub-account-menu { position:absolute; top:calc(100% + 12px); padding:5px; background:var(--raised); border:1px solid var(--line); border-radius:12px; animation:rise var(--t-med) var(--spring) both }

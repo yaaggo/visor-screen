@@ -58,6 +58,22 @@ async function run() {
     await until("document.querySelector('[data-table=sala]')")
     await read("document.querySelector('[data-table=sala]').click()")
     await until("document.querySelector('.call-session:not([hidden]) .hand-add')")
+    // Consumo do retransmissor na call: parte de zero e anda a cada leitura (60 MB medidos = 120 MB na cota).
+    await until("document.querySelector('.main-head .relay-gauge')?.textContent === '0 MB'")
+    await read("document.dispatchEvent(new Event('visibilitychange'))")
+    await until("document.querySelector('.main-head .relay-gauge').textContent === '120 MB'")
+    // Mais 120 MB dois minutos depois: ritmo de 3,6 GB por hora.
+    await read("{ const now = Date.now; Date.now = () => now() + 120000; document.dispatchEvent(new Event('visibilitychange')) }")
+    await until("document.querySelector('.main-head .relay-gauge').textContent === '240 MB~3,6 GB/h'")
+    if (process.env.VISOR_QA_SHOT) for (const [name, width, height] of [['wide', 1280, 800], ['phone', 360, 740]]) {
+      win.setContentSize(width, height)
+      await sleep(900)
+      await fs.writeFile(path.join(process.env.VISOR_QA_SHOT, name + '.png'), (await wc.capturePage()).toPNG())
+      await read("document.querySelector('.main-head .relay-gauge').click()")
+      await sleep(900)
+      await fs.writeFile(path.join(process.env.VISOR_QA_SHOT, name + '-open.png'), (await wc.capturePage()).toPNG())
+      await read("document.querySelector('.main-head .relay-gauge').click()")
+    }
     console.log('OK – build file://, login, carregamento sob demanda, sessão, deck e entrada na sala')
     await fixture('recover')
     await until("document.querySelector('.boot-retry')")
