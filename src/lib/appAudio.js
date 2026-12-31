@@ -2,41 +2,19 @@
 // Cada app capturado pelo helper nativo chega como float32 estereo 48 kHz via IPC,
 // vira um AudioWorkletNode e e mixado em uma unica MediaStreamTrack enviada no WebRTC.
 
+import { PcmQueue } from './pcmQueue.js'
+
 const WORKLET = `
+const PcmQueue = ${PcmQueue}
 class PcmPlayer extends AudioWorkletProcessor {
   constructor() {
     super()
-    this.q = []
-    this.head = 0
-    this.size = 0
-    this.port.onmessage = (e) => {
-      this.q.push(e.data)
-      this.size += e.data.length
-      // segura no maximo ~120 ms; descarta o excesso para nao acumular atraso
-      const max = 48000 * 2 * 0.12
-      while (this.size - this.head > max && this.q.length > 1) {
-        this.size -= this.q[0].length
-        this.q.shift()
-        this.head = 0
-      }
-    }
+    this.queue = new PcmQueue(sampleRate)
+    this.port.onmessage = (e) => this.queue.push(e.data)
   }
   process(_in, outputs) {
     const out = outputs[0]
-    const L = out[0], R = out[1] || out[0]
-    for (let i = 0; i < L.length; i++) {
-      let buf = this.q[0]
-      if (buf && this.head >= buf.length) {
-        this.size -= buf.length
-        this.q.shift()
-        this.head = 0
-        buf = this.q[0]
-      }
-      if (!buf) { L[i] = 0; R[i] = 0; continue }
-      L[i] = buf[this.head]
-      R[i] = buf[this.head + 1]
-      this.head += 2
-    }
+    this.queue.read(out[0], out[1] || out[0])
     return true
   }
 }

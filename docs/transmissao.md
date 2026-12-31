@@ -71,7 +71,10 @@ build 20348+ ou Windows 11.
 
 - **Mudo**: nada. **Tudo**: um fluxo que exclui o próprio Visor. **Tudo com exclusões**: um fluxo por app permitido, porque a API só
   exclui um processo por fluxo.
-- `AppAudioMixer` mistura num AudioWorklet com fila de ~120 ms. O helper que cai é religado, até 5 vezes por minuto.
+- `AppAudioMixer` mistura num AudioWorklet com a fila de `pcmQueue.js`. O helper que cai é religado, até 5 vezes por minuto.
+- A fila tem folga de 20 a 60 ms e teto de 120. O que sobra nela por 1 s é atraso puro e sai com uma emenda de 5 ms: antes, uma engasgada
+  deixava o som ~120 ms atrás da imagem até o fim da transmissão, e o WebRTC não enxerga esse atraso.
+- Quem assiste ouve pelo amplificador (Web Audio), que soma ~50 ms fixos à saída, também fora da sincronia do WebRTC.
 - O antivírus pode apagar o helper do portátil: `audio.cjs` confere o arquivo antes de executar.
 
 ## Voz (`src/lib/voice.js`)
